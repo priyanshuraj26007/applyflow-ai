@@ -493,6 +493,7 @@ async function loadSettings() {
     renderAboutMe(settingsData.aboutMe);
     renderGmail(status.gmail);
     renderModels(status);
+    loadMuse();
   } catch (error) {
     handleError(error);
   }
@@ -584,6 +585,96 @@ function renderGmail(g) {
         handleError(error);
       }
     };
+  }
+}
+
+// ---------- Muse (Meta's agent on WhatsApp) ----------
+async function loadMuse() {
+  try {
+    renderMuse((await api("/api/muse")).muse);
+  } catch (error) {
+    $("#museBox").innerHTML = `<p class="muted small" style="margin:0">${esc(error.message)}</p>`;
+  }
+}
+
+const museSetupMessage = () =>
+  `Create a custom connector called ApplyFlow. It is a remote MCP server using Streamable HTTP at ${APPLYFLOW_API}/mcp. ` +
+  "It needs an API key sent as a bearer token in the Authorization header. Give me a secure link to enter the key. " +
+  "Follow the instructions the server sends. When you test it, only use check_setup, list_resumes and list_applications. " +
+  "Always ask me before you send or schedule an email.";
+
+function renderMuse(m) {
+  const box = $("#museBox");
+  if (!m.connected) {
+    box.innerHTML = `
+      <p style="margin-top:0">Send a screenshot of a hiring post to your Muse on WhatsApp. ApplyFlow writes the application, you check it on your phone, and it is sent from your Gmail.</p>
+      <p class="muted small">Muse is made by Meta, so Meta sees the posts, emails and names of the jobs you use it for. You can disconnect at any time.</p>
+      <button class="btn primary" id="museConnect">Connect Muse</button>`;
+    $("#museConnect").onclick = newMuseKey;
+    return;
+  }
+  box.innerHTML = `
+    <p style="margin-top:0" class="row"><span class="badge ok"><span class="dot"></span>Key active</span>
+      <span class="muted small">${m.lastUsedAt ? `Last used ${esc(formatDate(m.lastUsedAt, true))}` : "Not used yet"}</span></p>
+    ${m.realSending
+      ? `<p><b>Real sending is on.</b> Muse can send and schedule emails after you approve them.</p>`
+      : `<div class="banner warn">Practice mode: Muse can do everything except really send an email. Turn on real sending when your test looks right.</div>`}
+    <div class="row">
+      <button class="btn small ${m.realSending ? "" : "primary"}" id="museSending">${m.realSending ? "Back to practice mode" : "Turn on real sending"}</button>
+      <button class="btn small" id="museCopy">Copy setup message</button>
+      <button class="btn small" id="museNewKey">New key</button>
+      <button class="btn small danger" id="museDisconnect">Disconnect</button>
+    </div>`;
+  $("#museCopy").onclick = async () => {
+    await navigator.clipboard.writeText(museSetupMessage());
+    toast("Copied. Send it to Muse on WhatsApp.");
+  };
+  $("#museNewKey").onclick = async () => {
+    if (await confirmDialog({ title: "Make a new key?", html: "The old key stops working at once, so you'll need to give Muse the new one.", confirmText: "Make a new key" })) newMuseKey();
+  };
+  $("#museSending").onclick = async () => {
+    if (!m.realSending && !(await confirmDialog({
+      title: "Turn on real sending?",
+      html: "Muse will be able to send emails to recruiters from your Gmail. It is told to ask you every time, but ApplyFlow can't see your WhatsApp chat, so keep Muse's approval setting on “ask every time”.",
+      confirmText: "Turn on"
+    }))) return;
+    museRequest("PATCH", "/api/muse", { realSending: !m.realSending });
+  };
+  $("#museDisconnect").onclick = async () => {
+    if (!(await confirmDialog({ title: "Disconnect Muse?", html: "Muse will no longer be able to use ApplyFlow. Your applications and scheduled emails are kept.", confirmText: "Disconnect", danger: true }))) return;
+    museRequest("DELETE", "/api/muse/key");
+  };
+}
+
+async function museRequest(method, path, body) {
+  try {
+    renderMuse((await api(path, { method, ...(body ? { body } : {}) })).muse);
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+/** The key is shown once, in this dialog only. */
+async function newMuseKey() {
+  try {
+    const { key, muse } = await api("/api/muse/key", { method: "POST" });
+    renderMuse(muse);
+    const copied = await confirmDialog({
+      title: "Your key for Muse",
+      html: `<ol style="padding-left:18px;margin:0 0 12px">
+          <li>Send the <b>setup message</b> to Muse on WhatsApp (the “Copy setup message” button behind this window).</li>
+          <li>Muse replies with a <b>secure link</b>. Paste this key there, never in the chat.</li>
+        </ol>
+        <code style="display:block;word-break:break-all;padding:10px;border-radius:8px;background:rgba(127,127,127,.12)">${esc(key)}</code>
+        <p class="muted small" style="margin-bottom:0">This key works like a password and is shown only once.</p>`,
+      confirmText: "Copy key"
+    });
+    if (copied) {
+      await navigator.clipboard.writeText(key);
+      toast("Key copied. Paste it into Muse's secure link.");
+    }
+  } catch (error) {
+    handleError(error);
   }
 }
 

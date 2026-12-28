@@ -49,6 +49,15 @@ No card, no billing: Groq's free plan just has a speed limit (about two emails a
 3. Edit anything, then **Send → Confirm**, or use the **🕒** button to **send later**.
    Nothing is ever sent without your click. Everything is tracked in the Dashboard.
 
+## Optional: use ApplyFlow from WhatsApp with Muse
+1. Dashboard → **Settings** → **Muse on WhatsApp** → **Connect Muse**, and copy the key.
+2. Press **Copy setup message** and send it to your Muse on WhatsApp.
+3. Muse sends a secure link. Paste the key there, **never in the chat**.
+4. Send Muse a screenshot of a hiring post. It starts in **practice mode**: everything works, but no email is really sent.
+5. When it looks right, press **Turn on real sending** in Settings.
+
+Always check the recruiter's email address before you approve: Muse can misread a letter in a screenshot.
+
 ## If something goes wrong
 | Problem | Fix |
 |---|---|

@@ -41,12 +41,12 @@ const JOB_SCHEMA = {
     location: NS, joining: NS, category: NS, skills: ARR,
     applicationInstructions: NS, deadline: NS,
     experienceLevel: NS, employmentType: NS, requirements: ARR,
-    inferredFields: ARR
+    inferredFields: ARR, roles: ARR
   },
   required: [
     "isHiringPost", "jobTitle", "company", "recruiter", "email", "experience",
     "location", "joining", "category", "skills", "applicationInstructions",
-    "deadline", "experienceLevel", "employmentType", "requirements", "inferredFields"
+    "deadline", "experienceLevel", "employmentType", "requirements", "inferredFields", "roles"
   ]
 };
 
@@ -77,7 +77,8 @@ export function normaliseJob(raw) {
     experienceLevel: EXPERIENCE_LEVELS.includes(raw.experienceLevel) ? raw.experienceLevel : null,
     employmentType: EMPLOYMENT_TYPES.includes(raw.employmentType) ? raw.employmentType : null,
     requirements: strList(raw.requirements, 8, 160),
-    inferredFields: strList(raw.inferredFields, 15, 40)
+    inferredFields: strList(raw.inferredFields, 15, 40),
+    roles: strList(raw.roles, 12, 120)
   };
 }
 
@@ -104,6 +105,10 @@ RULES:
   (e.g. "B.Tech/MBA", "Immediate joiner", "Must be based in Pune", "2026 graduates"). Empty if none.
 - "inferredFields": names of fields you inferred rather than read explicitly
   (e.g. ["category","company"]).
+- "roles": ONLY if the post is hiring for two or more different jobs, every job title in it;
+  otherwise an empty array. Filling "roles" never empties "jobTitle": with several jobs, "jobTitle"
+  is their titles joined with " / ". "[Applying for: X]" at the end means the candidate chose job X:
+  extract the details of that job only, and leave "roles" empty.
 
 LINKEDIN POST:
 """
@@ -436,9 +441,10 @@ export function parseEmailOutput(text) {
 /**
  * Write the application email by filling the user's skeleton.
  * profileText = the user's "About me" (compact) or null.
+ * revision = { subject, body, request }: rewrite that email the way the candidate asked.
  * Returns { subject, body (with sign-off), eligibility, model }.
  */
-export async function writeEmail({ job, postText, resume, settings, profileText }) {
+export async function writeEmail({ job, postText, resume, settings, profileText, revision }) {
   const senderName = settings.senderName || resume?.profile?.name || "";
   const skeleton = settings.emailSkeleton?.trim() || DEFAULT_EMAIL_SKELETON;
 
@@ -510,10 +516,27 @@ ${settings.candidateNotes ? `
 CANDIDATE'S EXTRA FACTS (true, may be used):
 """
 ${fence(settings.candidateNotes).slice(0, 1000)}
+"""` : ""}${revision ? `
+
+THIS IS A REWRITE. Don't start again: take the CURRENT EMAIL and make ONLY the change the candidate asked for,
+keeping everything else as it is. The request may change length, structure or wording, even where the skeleton
+says otherwise. It never changes the FACT RULES; only facts the candidate states about themselves in the request
+may be added. Leave out the sign-off, and answer in the same output shape.
+
+THE CANDIDATE'S REQUEST:
+"""
+${fence(revision.request).slice(0, 600)}
+"""
+
+CURRENT EMAIL:
+"""
+Subject: ${fence(revision.subject)}
+
+${fence(revision.body)}
 """` : ""}`);
 
   const parsed = parseEmailOutput(text);
-  if (!parsed.body || parsed.body.split(/\s+/).length < 40) {
+  if (!parsed.body || parsed.body.split(/\s+/).length < (revision ? 15 : 40)) {
     throw new GeminiError("GEMINI_BAD_OUTPUT", "The AI returned an incomplete email.", 502);
   }
   const subject = (parsed.subject || `Application for ${job?.jobTitle || "the role"}${senderName ? ` – ${senderName}` : ""}`)

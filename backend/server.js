@@ -12,6 +12,8 @@
 //   applications.js  application tracking + duplicate detection
 //   gmail.js         OAuth 2.0 + sending with attachment
 //   settings.js      sender profile + writing preferences
+//   prepare.js       resume match + email draft (shared by the extension and Muse)
+//   muse-access.js   the tester's private key for Muse; muse-tools.js: what Muse can do
 //   store.js         per-tester storage: Supabase when hosted, files on your PC
 import "dotenv/config";
 import express from "express";
@@ -26,18 +28,20 @@ import { scheduleApplication, cancelSchedule, dropSchedule, runDueJobs, startLoc
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeJobPost, matchResumes, writeEmail, draftApplication, normaliseJob, DEFAULT_EMAIL_SKELETON } from "./lib/ai.js";
-import { ABOUT_ME_PROMPT, aboutMeState, ensureCondensed, aboutMeForPrompt } from "./lib/about-me.js";
+import { analyzeJobPost, normaliseJob, DEFAULT_EMAIL_SKELETON } from "./lib/ai.js";
+import { ABOUT_ME_PROMPT, aboutMeState, ensureCondensed } from "./lib/about-me.js";
 import {
   listResumes, getResume, addResume, replaceResumeFile, editResume, deleteResume,
   analyseAndSave, publicResume, readResumeFile, MAX_RESUME_BYTES
 } from "./lib/resumes.js";
 import {
-  listApplications, getApplication, upsertFromPost, modifyApplication, editApplication,
+  listApplications, getApplication, upsertFromPost, editApplication,
   deleteApplication, findDuplicates, assertFresh, STATUSES
 } from "./lib/applications.js";
 import * as gmail from "./lib/gmail.js";
 import { getSettings, saveSettings, publicSettings } from "./lib/settings.js";
+import { prepareApplication } from "./lib/prepare.js";
+import { museStatus, createMuseKey, revokeMuseKey, setRealSending, testerForMuseKey, noteMuseUse } from "./lib/muse-access.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -281,99 +285,7 @@ app.delete("/api/applications/:id", route(async (req, res) => {
 
 // Match resumes + draft the email. Body: { resumeId?, rematch?, regenerateEmail? }
 app.post("/api/applications/:id/prepare", aiLimiter, route(async (req, res) => {
-  const { resumeId, rematch, regenerateEmail } = req.body || {};
-  let record = await getApplication(req.params.id);
-  if (!record) return res.status(404).json({ success: false, error: "Application not found." });
-
-  // If this record only has local (regex) data, try Gemini once more.
-  if (record.analysisSource !== "gemini") {
-    try {
-      const { job, model } = await analyzeJobPost(record.postText);
-      record = await modifyApplication(record.id, (a) => {
-        a.job = job; a.analysisSource = "gemini"; a.analysedWith = model;
-        if (a.status === "Detected") a.status = "Analysed";
-      });
-    } catch (error) {
-      console.warn(`ApplyFlow AI: re-analysis still failing [${error.code}] - using local data.`);
-    }
-  }
-  if (!record.job) {
-    return res.status(422).json({ success: false, errorCode: "NO_JOB_DATA", error: "No job details available for this post yet." });
-  }
-
-  const resumes = await listResumes();
-  const analysed = resumes.filter(r => r.profile);
-  if (!analysed.length) {
-    return res.status(400).json({
-      success: false, errorCode: "NO_RESUMES",
-      error: resumes.length
-        ? "Your resumes are still being analysed (or analysis failed). Check the Resumes tab in the dashboard."
-        : "Upload at least one resume in the dashboard first."
-    });
-  }
-
-  const exists = (id) => analysed.some(r => r.id === id);
-  const libraryKey = analysed.map(r => `${r.id}:${r.hash}`).sort().join(",");
-  const userChoice = (exists(resumeId) && resumeId) || (exists(record.resumeId) && record.resumeId) || null;
-  const needMatch = rematch || !record.match || record.match.libraryKey !== libraryKey;
-  const emailFor = (id) => !regenerateEmail && record.email?.body && record.email.resumeId === id;
-  const settings = await getSettings();
-  const now = () => new Date().toISOString();
-  const makeEmail = (generated, forResumeId) => ({
-    to: record.email?.to || record.job.email || "",
-    subject: generated.subject,
-    body: generated.body,
-    eligibility: generated.eligibility || null,
-    resumeId: forResumeId,
-    generatedWith: generated.model,
-    generatedAt: now()
-  });
-
-  const profileText = await aboutMeForPrompt(settings);
-  let match = record.match;
-  let email = record.email;
-  let chosenId;
-  const started = Date.now();
-
-  if (needMatch && !(userChoice && emailFor(userChoice))) {
-    // Score resumes + write the email (in parallel when the resume is already known).
-    const draft = await draftApplication({
-      job: record.job, postText: record.postText, resumes: analysed, settings, preferredResumeId: userChoice, profileText
-    });
-    match = { rankings: draft.rankings, recommendedResumeId: draft.recommendedResumeId, model: draft.model, libraryKey, matchedAt: now() };
-    chosenId = draft.emailResumeId;
-    email = makeEmail(draft, chosenId);
-  } else {
-    if (needMatch) {
-      // Only the scores are stale (e.g. "Re-run matching") — keep the user's email.
-      const result = await matchResumes(record.job, analysed);
-      match = { ...result, libraryKey, matchedAt: now() };
-    }
-    // Resume choice — user override > previous choice > AI recommendation.
-    chosenId = userChoice || match.recommendedResumeId;
-    if (!emailFor(chosenId)) {
-      const generated = await writeEmail({
-        job: record.job,
-        postText: record.postText,
-        resume: analysed.find(r => r.id === chosenId),
-        settings,
-        profileText
-      });
-      email = makeEmail(generated, chosenId);
-    }
-  }
-  console.log(`ApplyFlow AI: application prepared in ${((Date.now() - started) / 1000).toFixed(1)}s.`);
-
-  record = await modifyApplication(record.id, (a) => {
-    a.match = match;
-    a.resumeId = chosenId;
-    a.email = email;
-    if (["Detected", "Analysed"].includes(a.status)) {
-      a.status = "Ready to Apply";
-      a.history.push({ at: new Date().toISOString(), event: "prepared" });
-    }
-  });
-
+  const record = await prepareApplication(req.params.id, req.body || {});
   res.json({ success: true, application: record, duplicates: await findDuplicates(record) });
 }));
 
@@ -527,6 +439,46 @@ app.get("/auth/google/callback", async (req, res) => {
 app.post("/api/gmail/disconnect", route(async (req, res) => {
   await gmail.disconnect();
   res.json({ success: true });
+}));
+
+// ------------------------------------------
+// MUSE (Meta's agent, used from WhatsApp)
+// ------------------------------------------
+// Settings page: make / cancel the key and switch real sending on or off.
+app.get("/api/muse", route(async (req, res) => {
+  res.json({ success: true, muse: await museStatus() });
+}));
+app.post("/api/muse/key", route(async (req, res) => {
+  const key = await createMuseKey(); // shown once, never stored
+  res.set("Cache-Control", "no-store").json({ success: true, key, muse: await museStatus() });
+}));
+app.patch("/api/muse", route(async (req, res) => {
+  res.json({ success: true, muse: await setRealSending(req.body?.realSending) });
+}));
+app.delete("/api/muse/key", route(async (req, res) => {
+  await revokeMuseKey();
+  res.json({ success: true, muse: await museStatus() });
+}));
+
+// Muse itself: an MCP server (Streamable HTTP), "Authorization: Bearer <key>".
+// Loaded on first use, so the MCP library never slows the extension's cold start.
+let museHandler = null;
+const museLimiter = rateLimit(60, 60_000);
+app.all("/mcp", route(async (req, res, next) => {
+  const key = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
+  const tester = await testerForMuseKey(key);
+  if (!tester) {
+    return res.status(401).set("WWW-Authenticate", "Bearer").json({
+      success: false, errorCode: "BAD_MUSE_KEY",
+      error: "This ApplyFlow key is missing, wrong or cancelled. Make a new one in ApplyFlow → Settings → Muse."
+    });
+  }
+  museHandler ||= import("./lib/muse-tools.js").then(m => m.museNodeHandler());
+  const handle = await museHandler.catch((error) => { museHandler = null; throw error; });
+  return runAsUser(tester, () => museLimiter(req, res, () => {
+    background(noteMuseUse());
+    return Promise.resolve(handle(req, res, req.body)).catch(next);
+  }));
 }));
 
 function escapeHtml(v) {

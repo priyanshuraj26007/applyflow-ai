@@ -138,6 +138,13 @@ address (up to 100 while the app is in testing; sign-ins last 7 days).
   instead of overwriting newer changes.
 - Scheduled sends are claimed atomically and an interrupted send is never retried automatically.
 
+### Muse (WhatsApp) connection
+- `POST /mcp` is an MCP server (Streamable HTTP) for the tester's own Muse agent: `lib/muse-tools.js`.
+- It uses a separate key (`lib/muse-access.js`). Only the key's hash is stored, and it can be cancelled in Settings.
+- ApplyFlow writes every email; no tool accepts email text. Sending needs the `confirmation_code` of the
+  exact version that was last fetched, and new keys start in practice mode, which only the extension can turn off.
+- ApplyFlow can't see the WhatsApp chat, so the user's approval itself depends on Muse asking.
+
 ## 5. Before a public launch (future)
 - Google OAuth verification (removes the tester list and the 7-day reconnects)
 - Chrome Web Store listing (removes Developer mode)
