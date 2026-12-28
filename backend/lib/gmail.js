@@ -31,7 +31,9 @@ export class GmailError extends Error {
   }
 }
 
+const RECONNECT_MESSAGE = "Gmail access expired or was revoked. Please reconnect Gmail in the dashboard.";
 const OAUTH_SPACE = { user: "_oauth" };
+const STATUS_TIMEOUT_MS = 5000; // a status check must not hold up the dashboard
 const STATE_TTL_MS = 10 * 60 * 1000; // sign-in links expire after 10 minutes
 
 function config() {
@@ -46,13 +48,31 @@ export function isConfigured() {
   return Boolean(clientId && clientSecret);
 }
 
+/**
+ * "Connected" means Google still accepts the sign-in, not just that we saved one.
+ * Google is only asked when the ~1 hour access token has run out, and never again
+ * once it has said no (needsReconnect is saved until the tester signs in again).
+ */
 export async function getStatus() {
   const tokens = await readJson("gmail-tokens", null);
+  const signedIn = Boolean(tokens?.refresh_token);
+  let needsReconnect = signedIn && Boolean(tokens.needsReconnect);
+  if (signedIn && !needsReconnect && isConfigured()) {
+    try {
+      await getAccessToken({ timeoutMs: STATUS_TIMEOUT_MS });
+    } catch (error) {
+      // Google unreachable or slow is not a lost sign-in: keep the last known answer.
+      if (error.code === "GMAIL_RECONNECT") needsReconnect = true;
+      else console.warn(`ApplyFlow AI: could not check the Gmail sign-in: ${error.message}`);
+    }
+  }
+  const connected = signedIn && !needsReconnect;
   return {
     configured: isConfigured(),
-    connected: Boolean(tokens?.refresh_token),
+    connected,
+    needsReconnect,
     email: tokens?.email || null,
-    connectedAt: tokens?.refresh_token ? tokens.connectedAt || null : null
+    connectedAt: connected ? tokens.connectedAt || null : null
   };
 }
 
@@ -95,18 +115,18 @@ function emailFromIdToken(idToken) {
   }
 }
 
-async function tokenRequest(params) {
+async function tokenRequest(params, timeoutMs = 15000) {
   const response = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = data.error || `HTTP ${response.status}`;
     if (reason === "invalid_grant") {
-      throw new GmailError("GMAIL_RECONNECT", "Gmail access expired or was revoked. Please reconnect Gmail in the dashboard.", 401);
+      throw new GmailError("GMAIL_RECONNECT", RECONNECT_MESSAGE, 401);
     }
     throw new GmailError("GMAIL_TOKEN_ERROR", `Google sign-in failed (${reason}).`, 502);
   }
@@ -151,20 +171,34 @@ async function finishSignIn(code, verifier) {
   return { email };
 }
 
-async function getAccessToken() {
+/** Change the saved sign-in, unless the tester reconnected or disconnected meanwhile. */
+async function updateSignIn(refreshToken, changes) {
+  await updateJson("gmail-tokens", null, (current) => ({
+    value: current?.refresh_token === refreshToken ? { ...current, ...changes } : current || {},
+    result: null
+  }));
+}
+
+async function getAccessToken({ timeoutMs } = {}) {
   const tokens = await readJson("gmail-tokens", null);
   if (!tokens?.refresh_token) throw new GmailError("GMAIL_NOT_CONNECTED", "Connect your Gmail account in the dashboard first.", 401);
+  if (tokens.needsReconnect) throw new GmailError("GMAIL_RECONNECT", RECONNECT_MESSAGE, 401);
   if (tokens.access_token && tokens.expiry - Date.now() > 60000) return tokens.access_token;
 
   const { clientId, clientSecret } = config();
-  const data = await tokenRequest({
-    client_id: clientId, client_secret: clientSecret,
-    refresh_token: tokens.refresh_token, grant_type: "refresh_token"
+  let data;
+  try {
+    data = await tokenRequest({
+      client_id: clientId, client_secret: clientSecret,
+      refresh_token: tokens.refresh_token, grant_type: "refresh_token"
+    }, timeoutMs);
+  } catch (error) {
+    if (error.code === "GMAIL_RECONNECT") await updateSignIn(tokens.refresh_token, { needsReconnect: true });
+    throw error;
+  }
+  await updateSignIn(tokens.refresh_token, {
+    access_token: data.access_token, expiry: Date.now() + (data.expires_in || 3600) * 1000
   });
-  await updateJson("gmail-tokens", null, (current) => ({
-    value: { ...current, access_token: data.access_token, expiry: Date.now() + (data.expires_in || 3600) * 1000 },
-    result: null
-  }));
   return data.access_token;
 }
 
@@ -281,7 +315,12 @@ export async function sendEmail(message) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = data?.error?.message || `HTTP ${response.status}`;
-    if (response.status === 401) throw new GmailError("GMAIL_RECONNECT", "Gmail access expired. Please reconnect Gmail.", 401);
+    if (response.status === 401) {
+      // Forget the refused access token, so the next status check asks Google again.
+      const tokens = await readJson("gmail-tokens", null);
+      if (tokens?.access_token === accessToken) await updateSignIn(tokens.refresh_token, { access_token: null, expiry: 0 });
+      throw new GmailError("GMAIL_RECONNECT", "Gmail access expired. Please reconnect Gmail.", 401);
+    }
     if (response.status === 403) throw new GmailError("GMAIL_FORBIDDEN", `Gmail refused to send: ${reason}`, 403);
     throw new GmailError("GMAIL_SEND_FAILED", `Gmail could not send the email: ${reason}`, 502);
   }

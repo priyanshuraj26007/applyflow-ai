@@ -181,7 +181,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       ]);
       return {
         resumes: resumeData.resumes.map(r => ({ id: r.id, label: r.label, originalName: r.originalName, analysed: !!r.profile })),
-        gmail: { configured: gmail.configured, connected: gmail.connected, email: gmail.email }
+        gmail: { configured: gmail.configured, connected: gmail.connected, needsReconnect: gmail.needsReconnect, email: gmail.email }
       };
     });
   }

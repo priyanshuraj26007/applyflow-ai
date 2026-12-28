@@ -26,7 +26,7 @@ async function loadStatus() {
     $("#liveBadge").className = "badge ok";
     $("#liveText").textContent = "Live";
     $("#stKey").textContent = s.aiKeys?.groq || s.aiKeys?.gemini ? "Added" : "Not added: open Settings";
-    $("#stGmail").textContent = s.gmail.connected ? "Connected" : (s.gmail.configured ? "Not connected" : "Not set up");
+    $("#stGmail").textContent = s.gmail.connected ? "Connected" : s.gmail.needsReconnect ? "Expired: reconnect in Settings" : (s.gmail.configured ? "Not connected" : "Not set up");
     $("#stResumes").textContent = s.resumes
       ? (s.analysedResumes === s.resumes ? `${s.resumes} ready` : `${s.analysedResumes} of ${s.resumes} ready`)
       : "None yet";

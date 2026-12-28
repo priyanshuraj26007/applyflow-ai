@@ -1485,7 +1485,7 @@ const applyFlowPopup = (() => {
     } else {
       let problem = "";
       if (s.error === "GMAIL" || (context && !context.gmail?.connected)) {
-        problem = `<div class="note">${I.mail(15)}<span>${context?.gmail?.configured === false ? "Gmail isn't set up yet." : "Connect Gmail to send from here."}
+        problem = `<div class="note">${I.mail(15)}<span>${context?.gmail?.configured === false ? "Gmail isn't set up yet." : context?.gmail?.needsReconnect ? "Your Gmail sign-in expired. Reconnect it to send from here." : "Connect Gmail to send from here."}
           <button class="link" data-action="dashboard" data-hash="#settings">Open settings</button></span></div>`;
       } else if (s.error) {
         problem = `<div class="note danger">${I.warning(15)}<span>${e(s.error)}</span></div>`;

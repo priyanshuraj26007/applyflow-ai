@@ -565,9 +565,10 @@ function renderGmail(g) {
       <div class="banner warn">Gmail sending isn't switched on for this ApplyFlow server yet. You can still copy each email and send it yourself.</div>`;
   } else if (!g.connected) {
     box.innerHTML = `
+      ${g.needsReconnect ? `<div class="banner warn">Your Gmail sign-in${g.email ? ` for ${esc(g.email)}` : ""} has expired, so emails can't be sent. Reconnect to continue.</div>` : ""}
       <p style="margin-top:0">Connect the Gmail account you apply from. ApplyFlow only asks for permission to <b>send</b> email — it can't read your inbox, and your password is never shared.</p>
       <p class="muted small">ApplyFlow is in testing, so your Gmail address must first be added as a tester. Send it to the person who invited you. Google will then say <i>“Google hasn't verified this app”</i>: click <b>Continue</b>.</p>
-      <button class="btn primary" id="gmailConnect">Connect Gmail</button>`;
+      <button class="btn primary" id="gmailConnect">${g.needsReconnect ? "Reconnect Gmail" : "Connect Gmail"}</button>`;
     $("#gmailConnect").onclick = connectGmail;
   } else {
     box.innerHTML = `

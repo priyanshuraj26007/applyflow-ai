@@ -149,7 +149,7 @@ function renderGmail() {
   if (!gmail.configured) {
     line.innerHTML = `${AF_ICONS.warning(15)}<span>Gmail sending isn't switched on yet. Use “Copy text” to send it yourself.</span>`;
   } else if (!gmail.connected) {
-    line.innerHTML = `${AF_ICONS.mail(15)}<span class="spacer">Connect Gmail to send directly.</span><button class="btn small primary" id="connectGmail">Connect Gmail</button>`;
+    line.innerHTML = `${AF_ICONS.mail(15)}<span class="spacer">${gmail.needsReconnect ? "Your Gmail sign-in expired. Reconnect to send." : "Connect Gmail to send directly."}</span><button class="btn small primary" id="connectGmail">${gmail.needsReconnect ? "Reconnect Gmail" : "Connect Gmail"}</button>`;
     $("#connectGmail").onclick = connectGmail;
   } else {
     line.innerHTML = `<span class="badge ok"><span class="dot"></span>Gmail</span><span>Sending from <strong>${esc(gmail.email || "your Gmail")}</strong></span>`;
@@ -474,6 +474,7 @@ async function send(allowDuplicate = false) {
     } else {
       if (error.code === "GMAIL_RECONNECT" || error.code === "GMAIL_NOT_CONNECTED") {
         gmail.connected = false;
+        gmail.needsReconnect = error.code === "GMAIL_RECONNECT";
         renderGmail();
       }
       toast(error.message, "error");
