@@ -223,6 +223,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         method: "POST",
         body: {
           to: message.to,
+          cc: message.cc,
           subject: message.subject,
           body: message.body,
           resumeId: message.resumeId,
@@ -243,6 +244,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         method: "POST",
         body: {
           to: message.to,
+          cc: message.cc,
           subject: message.subject,
           body: message.body,
           resumeId: message.resumeId,

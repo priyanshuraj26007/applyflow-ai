@@ -291,25 +291,25 @@ app.post("/api/applications/:id/prepare", aiLimiter, route(async (req, res) => {
 
 // Send — ONLY ever triggered by the user clicking "Send Application".
 app.post("/api/applications/:id/send", route(async (req, res) => {
-  const { to, subject, body, resumeId, confirm, allowDuplicate } = req.body || {};
+  const { to, cc, subject, body, resumeId, confirm, allowDuplicate } = req.body || {};
   if (confirm !== true) {
     return res.status(400).json({ success: false, errorCode: "NOT_CONFIRMED", error: "Sending requires explicit confirmation." });
   }
   const before = await getApplication(req.params.id);
   assertFresh(before, req.body?.baseUpdatedAt); // never send what an out-of-date page shows
-  const updated = await sendApplication({ id: req.params.id, to, subject, body, resumeId, allowDuplicate });
+  const updated = await sendApplication({ id: req.params.id, to, cc, subject, body, resumeId, allowDuplicate });
   if (before?.schedule) await dropSchedule(req.params.id); // "Send now" on a scheduled email
   res.json({ success: true, application: updated });
 }));
 
 // Send later — also only after the user confirms. Body: send fields + sendAt (ISO time).
 app.post("/api/applications/:id/schedule", route(async (req, res) => {
-  const { to, subject, body, resumeId, sendAt, confirm, allowDuplicate } = req.body || {};
+  const { to, cc, subject, body, resumeId, sendAt, confirm, allowDuplicate } = req.body || {};
   if (confirm !== true) {
     return res.status(400).json({ success: false, errorCode: "NOT_CONFIRMED", error: "Scheduling requires explicit confirmation." });
   }
   assertFresh(await getApplication(req.params.id), req.body?.baseUpdatedAt);
-  const result = await scheduleApplication({ id: req.params.id, to, subject, body, resumeId, sendAt, allowDuplicate });
+  const result = await scheduleApplication({ id: req.params.id, to, cc, subject, body, resumeId, sendAt, allowDuplicate });
   res.json({ success: true, ...result });
 }));
 

@@ -7,6 +7,7 @@
 //   roleKey  — same recruiter email + job title (the same opening re-posted)
 import crypto from "node:crypto";
 import { readJson, updateJson } from "./store.js";
+import { cleanCc } from "./recipients.js";
 
 const EMPTY = { applications: [] };
 
@@ -155,6 +156,7 @@ export function editApplication(id, changes) {
       app.email = {
         ...(app.email || {}),
         ...(typeof changes.email.to === "string" ? { to: changes.email.to.trim().slice(0, 200) } : {}),
+        ...(typeof changes.email.cc === "string" || Array.isArray(changes.email.cc) ? { cc: cleanCc(changes.email.cc) } : {}),
         ...(typeof changes.email.subject === "string" ? { subject: changes.email.subject.replace(/[\r\n]+/g, " ").slice(0, 300) } : {}),
         ...(typeof changes.email.body === "string" ? { body: changes.email.body.slice(0, 20000) } : {})
       };

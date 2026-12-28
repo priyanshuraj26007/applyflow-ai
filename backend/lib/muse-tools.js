@@ -25,6 +25,7 @@ import { sendApplication } from "./sender.js";
 import { scheduleApplication, cancelSchedule, dropSchedule, checkSendAt } from "./scheduler.js";
 import { museStatus } from "./muse-access.js";
 import { aiKeys } from "./ai-router.js";
+import { cleanCc, fixGreeting } from "./recipients.js";
 import * as gmail from "./gmail.js";
 
 const INSTRUCTIONS = `ApplyFlow finds the right resume, writes job application emails in the user's own style and sends them from the user's Gmail. You operate it for the user, who is usually on WhatsApp.
@@ -34,7 +35,7 @@ HOW TO WORK
 2. When a result has "show_user", show that text to the user word for word. Never shorten, reword or improve the email.
 3. ApplyFlow writes the emails, never you. If the user wants a change, pass their wish to revise_email in their own words.
 4. Send or schedule only after the user has seen the latest version and clearly said yes to it. Approval for one email never covers another one or a changed one.
-5. Check every letter of the recruiter's email address against the screenshot. If any letter is unclear, ask the user. Never guess or look up an address.
+5. Check every letter of the recruiter's email address against the screenshot. If any letter is unclear, ask the user. Never guess or look up an address. Check any CC addresses the same way.
 
 WHEN SOMETHING IS MISSING OR GOES WRONG
 Behave like a helpful human assistant: ask the user a short, friendly question and continue where you left off once they answer. Never show the user error codes, tool names, ids or JSON.
@@ -59,12 +60,16 @@ const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric",
 const URL_IN_TEXT = /https?:\/\/[^\s<>"')\]]+/gi;
 const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 
+/** CC addresses of an application's email. */
+const ccOf = (app) => cleanCc(app.email?.cc, app.email?.to);
+const toLine = (app) => `${app.email.to}${ccOf(app).length ? ` (CC ${ccOf(app).join(", ")})` : ""}`;
+
 /**
  * Identifies one exact version of an email (address, text, resume). It also changes once
  * the email is sent, so a repeated "send" can't send it twice.
  */
 export function confirmationCode(app) {
-  const parts = [app.id, app.email?.to, app.email?.subject, app.email?.body, app.resumeId, app.sentMessageId || ""];
+  const parts = [app.id, app.email?.to, ccOf(app), app.email?.subject, app.email?.body, app.resumeId, app.sentMessageId || ""];
   return crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
 }
 
@@ -94,7 +99,7 @@ async function review(app, note) {
     checks.push("This address is not written like this in the post, so please check it.");
   }
   const others = [...new Set((app.postText || "").match(EMAIL_IN_TEXT) || [])]
-    .filter(e => e.toLowerCase() !== (app.email?.to || "").toLowerCase());
+    .filter(e => ![app.email?.to || "", ...ccOf(app)].some(used => used.toLowerCase() === e.toLowerCase()));
   if (others.length) checks.push(`The post also mentions: ${others.slice(0, 4).join(", ")}`);
   if (app.email?.eligibility) checks.push(`Requirement to check: ${app.email.eligibility}`);
 
@@ -109,6 +114,7 @@ async function review(app, note) {
     ...(note ? [note, ""] : []),
     `*${jobName(app)}*`,
     `To: ${missing ? "(no email address yet)" : app.email.to}`,
+    ...(ccOf(app).length ? [`CC: ${ccOf(app).join(", ")}`] : []),
     `Subject: ${app.email?.subject || ""}`,
     `Resume: ${resume ? `${resume.label} (${resume.originalName || "PDF"})` : "(none chosen)"}`,
     "",
@@ -238,7 +244,7 @@ async function beforeSending(app, code, sendAgain) {
   if (code !== confirmationCode(app)) {
     return review(app, "This is the latest version. Please check it before it goes out.");
   }
-  gmail.buildMimeMessage({ to: app.email.to, subject: app.email.subject, body: app.email.body });
+  gmail.buildMimeMessage({ to: app.email.to, cc: ccOf(app), subject: app.email.subject, body: app.email.body });
   if (!(await gmail.getStatus()).connected) return reconnectGmail(app.id);
   return null;
 }
@@ -329,8 +335,27 @@ const TOOLS = {
       if (blocked) return blocked;
       const to = String(email).trim();
       if (!gmail.EMAIL_RE.test(to)) throw Object.assign(new Error("bad address"), { code: "BAD_RECIPIENT" });
-      const saved = await editApplication(app.id, { email: { to }, job: { email: to } });
+      // Another address may mean another reader: don't keep greeting the poster by name.
+      const body = app.email?.body && fixGreeting(app.email.body, { recruiter: app.job?.recruiter, company: app.job?.company, to, keepOtherNames: true });
+      const saved = await editApplication(app.id, { email: { to, ...(body ? { body } : {}) }, job: { email: to }, baseUpdatedAt: app.updatedAt });
       return saved.email?.body ? review(saved) : draft(saved.id);
+    }
+  },
+
+  set_cc: {
+    title: "Set who is in CC",
+    description: "Replace the CC addresses of an application email. An empty list removes them all. Only use addresses the user gave you or that the post asks to CC. Returns the email to check.",
+    inputSchema: z.object({ application_id: appId, cc: z.array(z.string()).describe("All CC addresses, or [] for none") }),
+    annotations: WRITE,
+    async run({ application_id, cc }) {
+      const app = await load(application_id);
+      const blocked = scheduledQuestion(app);
+      if (blocked) return blocked;
+      if (!app.email?.body) return draft(app.id);
+      const list = cleanCc(cc, app.email.to);
+      const bad = list.find(c => !gmail.EMAIL_RE.test(c));
+      if (bad) return ask(`The CC address "${bad}" doesn't look right. Can you check it?`, { application_id, next: "Then call set_cc again with all CC addresses." });
+      return review(await editApplication(app.id, { email: { cc: list }, baseUpdatedAt: app.updatedAt }));
     }
   },
 
@@ -382,11 +407,11 @@ const TOOLS = {
       const app = await load(application_id);
       const stop = await beforeSending(app, confirmation_code, send_again);
       if (stop) return stop;
-      if (!(await museStatus()).realSending) return practice(`this would have gone to ${app.email.to}`);
+      if (!(await museStatus()).realSending) return practice(`this would have gone to ${toLine(app)}`);
       let sent;
       try {
         sent = await sendApplication({
-          id: app.id, to: app.email.to, subject: app.email.subject, body: app.email.body,
+          id: app.id, to: app.email.to, cc: ccOf(app), subject: app.email.subject, body: app.email.body,
           resumeId: app.resumeId, allowDuplicate: send_again === true
         });
       } catch (error) {
@@ -398,7 +423,7 @@ const TOOLS = {
         // The email is out. A leftover queue entry is harmless (the scheduler skips it), so never report a failure here.
         await dropSchedule(app.id).catch(e => console.warn(`ApplyFlow AI: could not clear the schedule: ${e.message}`));
       }
-      return done(`Sent to ${sent.email.to} for ${jobName(sent)}.`, { application_id: app.id });
+      return done(`Sent to ${toLine(sent)} for ${jobName(sent)}.`, { application_id: app.id });
     }
   },
 
@@ -423,10 +448,10 @@ const TOOLS = {
       checkSendAt(send_at);
       if (!(await museStatus()).realSending) return practice(`this would have been scheduled for ${send_at}`);
       const { application, warning } = await scheduleApplication({
-        id: app.id, to: app.email.to, subject: app.email.subject, body: app.email.body,
+        id: app.id, to: app.email.to, cc: ccOf(app), subject: app.email.subject, body: app.email.body,
         resumeId: app.resumeId, sendAt: send_at, allowDuplicate: send_again === true
       });
-      return done(`Scheduled to ${application.email.to} for ${jobName(application)}.`, {
+      return done(`Scheduled to ${toLine(application)} for ${jobName(application)}.`, {
         application_id: app.id, send_at,
         ...(warning ? { warning: "Gmail may need reconnecting before then. Offer the user a link now (check_setup with reconnect_gmail true)." } : {}),
         next: "Confirm the day and time in the user's time zone."

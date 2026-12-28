@@ -16,6 +16,7 @@
 import crypto from "node:crypto";
 import { readJson, updateJson, deleteJson } from "./store.js";
 import { currentUserId, runAsUser } from "./context.js";
+import { cleanCc } from "./recipients.js";
 
 const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/gmail.send"];
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -254,9 +255,12 @@ ${html}
 </div></body></html>`;
 }
 
-export function buildMimeMessage({ to, subject, body, attachment }) {
+export function buildMimeMessage({ to, cc, subject, body, attachment }) {
   const recipient = noNewlines(to);
   if (!EMAIL_RE.test(recipient)) throw new GmailError("BAD_RECIPIENT", "The recipient email address is not valid.");
+  const copies = cleanCc(cc, recipient);
+  const badCopy = copies.find(c => !EMAIL_RE.test(c));
+  if (badCopy) throw new GmailError("BAD_RECIPIENT", `The CC address "${badCopy}" is not valid.`);
   if (!noNewlines(subject)) throw new GmailError("EMPTY_SUBJECT", "The email subject is empty.");
   if (!String(body || "").trim()) throw new GmailError("EMPTY_BODY", "The email body is empty.");
 
@@ -267,6 +271,7 @@ export function buildMimeMessage({ to, subject, body, attachment }) {
   const altBoundary = `applyflow_alt_${crypto.randomBytes(12).toString("hex")}`;
   const lines = [
     `To: ${recipient}`,
+    ...(copies.length ? [`Cc: ${copies.join(", ")}`] : []),
     `Subject: ${encodeHeader(subject)}`,
     "MIME-Version: 1.0",
     `Content-Type: multipart/mixed; boundary="${boundary}"`,

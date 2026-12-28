@@ -43,7 +43,7 @@ function clearBanner(id) { $(`#banner-${id}`)?.remove(); }
 
 function setComposerEnabled(enabled) {
   const sent = app?.status === "Applied" && app?.sentMessageId;
-  for (const el of $all("#emailTo, #emailSubject, #emailBody, #regenBtn, #rematchBtn")) {
+  for (const el of $all("#emailTo, #emailCc, #emailSubject, #emailBody, #regenBtn, #rematchBtn")) {
     el.disabled = !enabled || sent;
   }
   $("#sendBtn").disabled = !enabled || !app?.email?.body;
@@ -127,6 +127,7 @@ function renderMatches() {
 function renderEmail() {
   const email = app.email || {};
   $("#emailTo").value = email.to || app.job?.email || "";
+  $("#emailCc").value = (email.cc || []).join(", ");
   $("#emailSubject").value = email.subject || "";
   $("#emailBody").value = email.body || "";
   $("#toHint").classList.toggle("hidden", !!$("#emailTo").value);
@@ -196,10 +197,18 @@ function renderSchedule() {
   $("#schedCancel").onclick = () => cancelScheduled();
 }
 
+const ccList = () => $("#emailCc").value.split(/[\s,;]+/).filter(Boolean);
+function ccLooksRight() {
+  const bad = ccList().find(c => !EMAIL_RE.test(c));
+  if (bad) { toast(`The CC address “${bad}” is not valid.`, "error"); $("#emailCc").focus(); }
+  return !bad;
+}
+
 /** Same checks as Send. Returns false (and explains) if something is missing. */
 function readyToSend() {
   const to = $("#emailTo").value.trim();
   if (!EMAIL_RE.test(to)) { toast("Please enter a valid recruiter email address.", "error"); $("#emailTo").focus(); return false; }
+  if (!ccLooksRight()) return false;
   if (!$("#emailSubject").value.trim()) { toast("Please add a subject.", "error"); return false; }
   if (!$("#emailBody").value.trim()) { toast("The email body is empty.", "error"); return false; }
   if (!app.resumeId) { toast("Please choose a resume to attach.", "error"); return false; }
@@ -255,7 +264,7 @@ async function scheduleLater(allowDuplicate = false, presetWhen = null) {
     const data = await api(`/api/applications/${encodeURIComponent(appId)}/schedule`, {
       method: "POST",
       body: {
-        to: $("#emailTo").value.trim(), subject: $("#emailSubject").value.trim(), body: $("#emailBody").value.trim(),
+        to: $("#emailTo").value.trim(), cc: ccList(), subject: $("#emailSubject").value.trim(), body: $("#emailBody").value.trim(),
         resumeId: app.resumeId, sendAt: when.toISOString(), confirm: true, allowDuplicate, baseUpdatedAt: app.updatedAt
       }
     });
@@ -370,7 +379,7 @@ function scheduleSave() {
       try {
         const data = await api(`/api/applications/${encodeURIComponent(appId)}`, {
           method: "PATCH",
-          body: { email: { to: $("#emailTo").value, subject: $("#emailSubject").value, body: $("#emailBody").value }, baseUpdatedAt: app.updatedAt }
+          body: { email: { to: $("#emailTo").value, cc: ccList(), subject: $("#emailSubject").value, body: $("#emailBody").value }, baseUpdatedAt: app.updatedAt }
         });
         app.email = data.application.email;
         app.updatedAt = data.application.updatedAt;
@@ -423,6 +432,7 @@ async function send(allowDuplicate = false) {
   const body = $("#emailBody").value.trim();
 
   if (!EMAIL_RE.test(to)) { toast("Please enter a valid recruiter email address.", "error"); $("#emailTo").focus(); return; }
+  if (!ccLooksRight()) return;
   if (!subject) { toast("Please add a subject.", "error"); return; }
   if (!body) { toast("The email body is empty.", "error"); return; }
   if (!app.resumeId) { toast("Please choose a resume to attach.", "error"); return; }
@@ -436,6 +446,7 @@ async function send(allowDuplicate = false) {
       title: app.schedule?.status === "scheduled" ? "Send it now instead?" : "Send this application?",
       html: `<dl class="kv">
                <dt>To</dt><dd>${esc(to)}</dd>
+               ${ccList().length ? `<dt>CC</dt><dd>${esc(ccList().join(", "))}</dd>` : ""}
                <dt>From</dt><dd>${esc(gmail.email || "your Gmail")}</dd>
                <dt>Subject</dt><dd>${esc(subject)}</dd>
                <dt>Attachment</dt><dd>${esc($("#attachName").textContent)}</dd>
@@ -453,7 +464,7 @@ async function send(allowDuplicate = false) {
     clearTimeout(saveTimer);
     const data = await api(`/api/applications/${encodeURIComponent(appId)}/send`, {
       method: "POST",
-      body: { to, subject, body, resumeId: app.resumeId, confirm: true, allowDuplicate, baseUpdatedAt: app.updatedAt },
+      body: { to, cc: ccList(), subject, body, resumeId: app.resumeId, confirm: true, allowDuplicate, baseUpdatedAt: app.updatedAt },
       timeout: 60000
     });
     app = data.application;
@@ -510,6 +521,7 @@ async function refreshGmail() {
 // Wire up events
 // ------------------------------------------
 $("#emailTo").addEventListener("input", scheduleSave);
+$("#emailCc").addEventListener("input", scheduleSave);
 $("#emailSubject").addEventListener("input", scheduleSave);
 $("#emailBody").addEventListener("input", scheduleSave);
 $("#matchList").addEventListener("change", (e) => {
@@ -521,7 +533,7 @@ $("#regenBtn").addEventListener("click", async () => {
 });
 $("#rematchBtn").addEventListener("click", () => prepare({ rematch: true }));
 $("#copyBtn").addEventListener("click", async () => {
-  await navigator.clipboard.writeText(`To: ${$("#emailTo").value}\nSubject: ${$("#emailSubject").value}\n\n${$("#emailBody").value}`);
+  await navigator.clipboard.writeText(`To: ${$("#emailTo").value}\n${ccList().length ? `CC: ${ccList().join(", ")}\n` : ""}Subject: ${$("#emailSubject").value}\n\n${$("#emailBody").value}`);
   toast("Email copied to clipboard.");
 });
 $("#sendBtn").addEventListener("click", () => send(false));

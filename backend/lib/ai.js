@@ -5,6 +5,7 @@
 // Every output is validated/normalised before anything else uses it.
 import { GeminiError } from "./gemini.js";
 import { callAI, callAIJson } from "./ai-router.js";
+import { whoToGreet, fixGreeting } from "./recipients.js";
 
 const S = { type: "STRING" };
 const NS = { type: "STRING", nullable: true };
@@ -441,12 +442,14 @@ export function parseEmailOutput(text) {
 /**
  * Write the application email by filling the user's skeleton.
  * profileText = the user's "About me" (compact) or null.
+ * to = the address it goes to: decides whether the greeting may use the poster's name.
  * revision = { subject, body, request }: rewrite that email the way the candidate asked.
  * Returns { subject, body (with sign-off), eligibility, model }.
  */
-export async function writeEmail({ job, postText, resume, settings, profileText, revision }) {
+export async function writeEmail({ job, to, postText, resume, settings, profileText, revision }) {
   const senderName = settings.senderName || resume?.profile?.name || "";
   const skeleton = settings.emailSkeleton?.trim() || DEFAULT_EMAIL_SKELETON;
+  const reader = { recruiter: job?.recruiter, company: job?.company, to };
 
   const facts = profileText
     ? `CAREER PROFILE (written by the candidate's own AI assistant — the main source of truth):
@@ -482,8 +485,8 @@ FACT RULES (most important):
 - Keep project work and internship work separate. Describe a project with the profile's "what I did / my contribution"
   wording first (plainer is better), never bigger than the facts. Use ONE job title per role (no "A / B").
 - Year of study: if not stated, work it out from the graduation year and today's date.
-- Greeting: the first name of the person who posted or is clearly hiring (not people merely tagged), else
-  "Team <Company>", else "Team".
+- Greeting: if the skeleton's greeting has a [blank], fill it with exactly "${fence(whoToGreet(reader))}". The person who
+  shared the post may not be the one reading this email, so never greet anyone else.
 - Pick what matters for THIS post: the skills it asks for that the facts confirm, the 1-2 most relevant projects,
   and the most relevant experience. "What particularly interests me" must name the actual work in the post.
 - Do NOT write a sign-off or the candidate's name at the end — it is added automatically.
@@ -503,7 +506,7 @@ ${fence(skeleton)}
 
 KNOWN JOB DETAILS:
 """
-${fence(JSON.stringify({ role: job?.jobTitle, company: job?.company, personHiring: job?.recruiter, howToApply: job?.applicationInstructions, experience: job?.experience, requirements: job?.requirements, skills: job?.skills }))}
+${fence(JSON.stringify({ role: job?.jobTitle, company: job?.company, postedBy: job?.recruiter, howToApply: job?.applicationInstructions, experience: job?.experience, requirements: job?.requirements, skills: job?.skills }))}
 """
 
 LINKEDIN POST:
@@ -539,11 +542,14 @@ ${fence(revision.body)}
   if (!parsed.body || parsed.body.split(/\s+/).length < (revision ? 15 : 40)) {
     throw new GeminiError("GEMINI_BAD_OUTPUT", "The AI returned an incomplete email.", 502);
   }
+  // A greeting the user wrote out in their own skeleton, or asked for in a rewrite, is theirs to decide.
+  const fixedGreeting = settings.emailSkeleton?.trim() && !skeleton.split("\n")[0].includes("[");
+  const body = fixedGreeting || revision ? parsed.body : fixGreeting(parsed.body, reader);
   const subject = (parsed.subject || `Application for ${job?.jobTitle || "the role"}${senderName ? ` – ${senderName}` : ""}`)
     .replace(/[\r\n]+/g, " ").slice(0, 200);
   return {
     subject,
-    body: `${parsed.body}\n\n${signatureBlock(settings, senderName)}`.slice(0, 6000),
+    body: `${body}\n\n${signatureBlock(settings, senderName)}`.slice(0, 6000),
     eligibility: parsed.eligibility,
     model
   };
@@ -554,13 +560,13 @@ ${fence(revision.body)}
 // ------------------------------------------
 // When we already know which resume the email is for (the user's choice, or there's
 // only one resume) the match and the email run IN PARALLEL; otherwise match first.
-export async function draftApplication({ job, postText, resumes, settings, preferredResumeId, profileText }) {
+export async function draftApplication({ job, to, postText, resumes, settings, preferredResumeId, profileText }) {
   const usable = resumes.filter(r => r.profile);
   if (!usable.length) {
     throw new GeminiError("NO_ANALYSED_RESUMES", "No analysed resumes yet. Upload a resume in the dashboard first.", 400);
   }
   const knownId = usable.find(r => r.id === preferredResumeId)?.id || (usable.length === 1 ? usable[0].id : null);
-  const write = (id) => writeEmail({ job, postText, resume: usable.find(r => r.id === id), settings, profileText });
+  const write = (id) => writeEmail({ job, to, postText, resume: usable.find(r => r.id === id), settings, profileText });
 
   const emailPromise = knownId ? write(knownId) : null;
   emailPromise?.catch(() => {}); // handled below — avoid an "unhandled rejection" if matching fails first

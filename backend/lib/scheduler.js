@@ -15,6 +15,7 @@ import { USING_SUPABASE, supabaseClient, readJson, updateJson } from "./store.js
 import { runAsUser, currentUserId } from "./context.js";
 import { getApplication, modifyApplication } from "./applications.js";
 import { getResume } from "./resumes.js";
+import { cleanCc } from "./recipients.js";
 import * as gmail from "./gmail.js";
 import { sendApplication, assertNotDuplicate, SendError } from "./sender.js";
 
@@ -140,7 +141,7 @@ export async function gmailExpiryWarning(sendAt) {
     "Reconnect Gmail in Settings now to be safe.";
 }
 
-export async function scheduleApplication({ id, to, subject, body, resumeId, sendAt, allowDuplicate = false }) {
+export async function scheduleApplication({ id, to, cc, subject, body, resumeId, sendAt, allowDuplicate = false }) {
   const when = checkSendAt(sendAt);
   const status = await gmail.getStatus();
   if (!status.connected) throw new SendError("GMAIL_NOT_CONNECTED", "Connect your Gmail in Settings before scheduling an email.", 401);
@@ -149,7 +150,7 @@ export async function scheduleApplication({ id, to, subject, body, resumeId, sen
   if (!record) throw new SendError("NOT_FOUND", "Application not found.", 404);
   if (!allowDuplicate) await assertNotDuplicate(record);
   if (!(await getResume(resumeId))) throw new SendError("NO_RESUME", "Please choose a resume to attach.");
-  gmail.buildMimeMessage({ to, subject, body }); // same checks as sending: valid address, subject, body
+  gmail.buildMimeMessage({ to, cc, subject, body }); // same checks as sending: valid address, subject, body
 
   const job = {
     id: crypto.randomUUID(),
@@ -166,7 +167,7 @@ export async function scheduleApplication({ id, to, subject, body, resumeId, sen
   await queue().add(job);
 
   const updated = await modifyApplication(id, (a) => {
-    a.email = { ...(a.email || {}), to: String(to).trim(), subject, body, resumeId };
+    a.email = { ...(a.email || {}), to: String(to).trim(), cc: cleanCc(cc, to), subject, body, resumeId };
     a.resumeId = resumeId;
     if (a.status !== "Scheduled") a.statusBeforeSchedule = a.status;
     a.status = "Scheduled";
@@ -213,7 +214,7 @@ async function sendJob(job) {
     if (!app || app.schedule?.jobId !== job.id) return "skipped";   // deleted / rescheduled
     const email = app.email || {};
     await sendApplication({
-      id: app.id, to: email.to, subject: email.subject, body: email.body,
+      id: app.id, to: email.to, cc: email.cc, subject: email.subject, body: email.body,
       resumeId: app.resumeId || email.resumeId, allowDuplicate: job.allow_duplicate, scheduled: true
     });
     return "sent";

@@ -594,7 +594,7 @@ const applyFlowPopup = (() => {
       draft: { status: "idle" },    // idle | loading | ready | error
       application: null,
       duplicates: [],
-      fields: { to: "", subject: "", body: "" },
+      fields: { to: "", cc: "", subject: "", body: "" },
       resumeId: null,
       edited: false,
       saveNote: "",
@@ -785,7 +785,7 @@ const applyFlowPopup = (() => {
       post.baseUpdatedAt = app.updatedAt || null;
       post.resumeId = app.resumeId;
       post.duplicates = response.duplicates || [];
-      post.fields = { to: app.email?.to || "", subject: app.email?.subject || "", body: app.email?.body || "" };
+      post.fields = { to: app.email?.to || "", cc: (app.email?.cc || []).join(", "), subject: app.email?.subject || "", body: app.email?.body || "" };
       post.edited = false;
       post.saveNote = "";
       if (app.job && app.analysisSource === "gemini") {
@@ -839,8 +839,12 @@ const applyFlowPopup = (() => {
     }
   }
 
+  const ccList = (post) => post.fields.cc.split(/[\s,;]+/).filter(Boolean);
+
   function validateBeforeSend(post) {
     if (!EMAIL_PATTERN.test(post.fields.to.trim())) return "Add a valid recruiter email in the To field.";
+    const badCc = ccList(post).find(c => !EMAIL_PATTERN.test(c));
+    if (badCc) return `The CC address “${badCc}” is not valid.`;
     if (!post.fields.subject.trim()) return "The subject is empty.";
     if (!post.fields.body.trim()) return "The message is empty.";
     if (!post.resumeId) return "Choose a resume to attach.";
@@ -880,6 +884,7 @@ const applyFlowPopup = (() => {
       baseUpdatedAt: post.baseUpdatedAt,
       applicationId: post.applicationId,
       to: post.fields.to.trim(),
+      cc: ccList(post),
       subject: post.fields.subject.trim(),
       body: post.fields.body,
       resumeId: post.resumeId,
@@ -912,7 +917,7 @@ const applyFlowPopup = (() => {
     post.applicationId = app.id;
     post.baseUpdatedAt = app.updatedAt || null;
     if (app.email?.body) {
-      post.fields = { to: app.email.to || "", subject: app.email.subject || "", body: app.email.body || "" };
+      post.fields = { to: app.email.to || "", cc: (app.email.cc || []).join(", "), subject: app.email.subject || "", body: app.email.body || "" };
       if (post.draft.status !== "loading") post.draft = { ...post.draft, status: "ready" };
     }
     if (app.resumeId) post.resumeId = app.resumeId;
@@ -990,6 +995,7 @@ const applyFlowPopup = (() => {
       baseUpdatedAt: post.baseUpdatedAt,
       applicationId: post.applicationId,
       to: post.fields.to.trim(),
+      cc: ccList(post),
       subject: post.fields.subject.trim(),
       body: post.fields.body,
       resumeId: post.resumeId,
@@ -1395,6 +1401,9 @@ const applyFlowPopup = (() => {
         <input id="af-to" type="email" data-field="to" value="${e(post.fields.to)}" placeholder="recruiter@company.com" ${locked ? "disabled" : ""}>
         ${post.fields.to ? "" : `<div class="hint">No email address in this post — check how they want you to apply.</div>`}
 
+        <label class="label" for="af-cc">CC (optional)</label>
+        <input id="af-cc" type="text" data-field="cc" value="${e(post.fields.cc)}" placeholder="Separate addresses with commas" ${locked ? "disabled" : ""}>
+
         <label class="label" for="af-subject">Subject</label>
         <input id="af-subject" type="text" data-field="subject" value="${e(post.fields.subject)}" ${locked ? "disabled" : ""}>
 
@@ -1454,7 +1463,7 @@ const applyFlowPopup = (() => {
         <button class="btn wide" data-action="close-panel">Done</button>`;
     } else if (s.status === "confirm") {
       main = `
-        <button class="btn primary wide confirm" data-action="confirm-send" title="Send to ${e(post.fields.to.trim())}"><span class="ellipsis">Confirm — send to ${e(post.fields.to.trim())}</span></button>
+        <button class="btn primary wide confirm" data-action="confirm-send" title="Send to ${e(post.fields.to.trim())}"><span class="ellipsis">Confirm — send to ${e(post.fields.to.trim())}${ccList(post).length ? ` + ${ccList(post).length} CC` : ""}</span></button>
         <button class="link center" data-action="cancel-send">Cancel</button>`;
     } else if (s.status === "sending") {
       main = `<button class="btn primary wide" disabled><span class="spin inverse"></span>Sending…</button>`;

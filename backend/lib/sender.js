@@ -6,6 +6,7 @@
 // exactly the same: duplicate check, resume attached, status → Applied.
 import { getApplication, modifyApplication, findDuplicates } from "./applications.js";
 import { getResume, readResumeFile } from "./resumes.js";
+import { cleanCc } from "./recipients.js";
 import * as gmail from "./gmail.js";
 import { currentUserId } from "./context.js";
 
@@ -32,7 +33,7 @@ export async function assertNotDuplicate(record) {
  * Send an application email through the tester's Gmail with the chosen resume attached.
  * Returns the updated application. `scheduled` only changes the history wording.
  */
-export async function sendApplication({ id, to, subject, body, resumeId, allowDuplicate = false, scheduled = false }) {
+export async function sendApplication({ id, to, cc, subject, body, resumeId, allowDuplicate = false, scheduled = false }) {
   const key = `${currentUserId()}:${id}`;
   if (sending.has(key)) throw new SendError("ALREADY_SENDING", "This application is already being sent.", 409);
   sending.add(key);
@@ -46,17 +47,18 @@ export async function sendApplication({ id, to, subject, body, resumeId, allowDu
     const content = await readResumeFile(resume);
     const filename = resume.originalName || `${resume.label}.pdf`;
 
-    const result = await gmail.sendEmail({ to, subject, body, attachment: { filename, content } });
+    const result = await gmail.sendEmail({ to, cc, subject, body, attachment: { filename, content } });
 
+    const copies = cleanCc(cc, to);
     const updated = await modifyApplication(id, (a) => {
       const now = new Date().toISOString();
-      a.email = { ...(a.email || {}), to: String(to).trim(), subject, body, resumeId };
+      a.email = { ...(a.email || {}), to: String(to).trim(), cc: copies, subject, body, resumeId };
       a.resumeId = resumeId;
       a.status = "Applied";
       a.appliedAt = now;
       a.sentMessageId = result.messageId;
       a.schedule = null;
-      a.history.push({ at: now, event: `${scheduled ? "scheduled email sent" : "email sent"} to ${String(to).trim()} with ${resume.label}` });
+      a.history.push({ at: now, event: `${scheduled ? "scheduled email sent" : "email sent"} to ${String(to).trim()}${copies.length ? ` (CC ${copies.join(", ")})` : ""} with ${resume.label}` });
     });
     console.log(`ApplyFlow AI: application sent${scheduled ? " (scheduled)" : ""} (${updated.job?.jobTitle || "role"}).`);
     return updated;

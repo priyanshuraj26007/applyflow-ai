@@ -7,6 +7,7 @@ import { getApplication, modifyApplication, assertFresh, ApplicationError } from
 import { listResumes } from "./resumes.js";
 import { getSettings } from "./settings.js";
 import { aboutMeForPrompt } from "./about-me.js";
+import { ccFromPost, cleanCc } from "./recipients.js";
 import { analyzeJobPost, matchResumes, writeEmail, draftApplication } from "./ai.js";
 
 /** Returns the updated application. */
@@ -45,8 +46,11 @@ export async function prepareApplication(id, { resumeId, rematch, regenerateEmai
   const emailFor = (id) => !regenerateEmail && record.email?.body && record.email.resumeId === id;
   const settings = await getSettings();
   const now = () => new Date().toISOString();
+  const to = record.email?.to || record.job.email || "";
+  const cc = record.email?.cc ? cleanCc(record.email.cc, to) : ccFromPost(record.postText, to);
   const makeEmail = (generated, forResumeId) => ({
-    to: record.email?.to || record.job.email || "",
+    to,
+    cc,
     subject: generated.subject,
     body: generated.body,
     eligibility: generated.eligibility || null,
@@ -64,7 +68,7 @@ export async function prepareApplication(id, { resumeId, rematch, regenerateEmai
   if (needMatch && !(userChoice && emailFor(userChoice))) {
     // Score resumes + write the email (in parallel when the resume is already known).
     const draft = await draftApplication({
-      job: record.job, postText: record.postText, resumes: analysed, settings, preferredResumeId: userChoice, profileText
+      job: record.job, to, postText: record.postText, resumes: analysed, settings, preferredResumeId: userChoice, profileText
     });
     match = { rankings: draft.rankings, recommendedResumeId: draft.recommendedResumeId, model: draft.model, libraryKey, matchedAt: now() };
     chosenId = draft.emailResumeId;
@@ -80,6 +84,7 @@ export async function prepareApplication(id, { resumeId, rematch, regenerateEmai
     if (!emailFor(chosenId)) {
       const generated = await writeEmail({
         job: record.job,
+        to,
         postText: record.postText,
         resume: analysed.find(r => r.id === chosenId),
         settings,
@@ -114,7 +119,7 @@ export async function reviseApplicationEmail(id, request) {
   if (!resume) throw new ApplicationError("NO_RESUME", "The resume for this email was removed. Please choose another one.");
   const settings = await getSettings();
   const generated = await writeEmail({
-    job: record.job, postText: record.postText, resume, settings,
+    job: record.job, to: record.email.to, postText: record.postText, resume, settings,
     profileText: await aboutMeForPrompt(settings),
     revision: { subject: record.email.subject, body: record.email.body, request }
   });

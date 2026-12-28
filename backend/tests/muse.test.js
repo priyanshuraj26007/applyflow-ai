@@ -296,3 +296,37 @@ test("over HTTP: settings page makes, switches and cancels the key", async () =>
   assert.equal((await call("DELETE", "/api/muse/key")).muse.connected, false);
   assert.equal(await access.testerForMuseKey(made.key), null);
 });
+
+test("CC from the post is shown, sent, and can be changed; the approval covers it", async () => {
+  job.email = "jobs@acme.com";
+  const r = await tool("start_application", { post_text: `${post()} Or mail jobs@acme.com and keep in CC boss@acme.com` });
+  assert.match(r.show_user, /To: jobs@acme\.com\nCC: boss@acme\.com\n/);
+  assert.match(r.show_user, /Hi Team Acme,/, "a shared inbox is not greeted as Asha");
+
+  const without = await tool("set_cc", { application_id: r.application_id, cc: [] });
+  assert.doesNotMatch(without.show_user, /^CC:/m);
+  assert.equal((await tool("send_application", { application_id: r.application_id, confirmation_code: r.confirmation_code })).status, "review", "old approval had a CC");
+  assert.equal((await tool("set_cc", { application_id: r.application_id, cc: ["oops"] })).status, "ask_user");
+
+  const again = await tool("set_cc", { application_id: r.application_id, cc: ["boss@acme.com"] });
+  const answer = await tool("send_application", { application_id: r.application_id, confirmation_code: again.confirmation_code });
+  assert.match(answer.message, /jobs@acme\.com \(CC boss@acme\.com\)/);
+  assert.match(sent[0], /^Cc: boss@acme\.com\r$/m);
+  assert.match((await as(() => getApplication(r.application_id))).history.at(-1).event, /\(CC boss@acme\.com\)/);
+});
+
+test("changing the address stops greeting the poster by name", async () => {
+  const r = await start();
+  assert.match(r.show_user, /Hi Asha,/);
+  const changed = await tool("set_recruiter_email", { application_id: r.application_id, email: "vaishnavi@acme.com" });
+  assert.match(changed.show_user, /Hi Team Acme,/);
+});
+
+test("a scheduled email keeps its CC", async () => {
+  const r = await start();
+  const cc = await tool("set_cc", { application_id: r.application_id, cc: ["boss@acme.com"] });
+  const s = await tool("schedule_application", { application_id: r.application_id, confirmation_code: cc.confirmation_code, send_at: new Date(Date.now() + 3600e3).toISOString() });
+  assert.equal(s.status, "done");
+  assert.match(s.message, /CC boss@acme\.com/);
+  assert.deepEqual((await as(() => getApplication(r.application_id))).email.cc, ["boss@acme.com"]);
+});
