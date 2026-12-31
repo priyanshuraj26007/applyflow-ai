@@ -122,16 +122,21 @@ app.use("/api", (req, res, next) => {
 });
 
 // 4. Simple in-memory rate limiting (per tester) for endpoints that spend AI quota.
-function rateLimit(max, windowMs) {
+// cost(req) says how many hits a request counts as (0 = free); message is the 429 text.
+function rateLimit(max, windowMs, { cost = () => 1, message = "Too many AI requests. Please wait a minute." } = {}) {
   const hitsByUser = new Map();
   return (req, res, next) => {
+    const n = cost(req);
+    if (n <= 0) return next();
     const now = Date.now();
     const user = currentUserId();
     const hits = (hitsByUser.get(user) || []).filter(t => now - t < windowMs);
-    if (hits.length >= max) {
-      return res.status(429).json({ success: false, errorCode: "LOCAL_RATE_LIMIT", error: "Too many AI requests. Please wait a minute." });
+    if (hits.length + n > max) {
+      const wait = Math.max(1, Math.ceil(((hits[0] ?? now) + windowMs - now) / 1000));
+      return res.status(429).set("Retry-After", String(wait))
+        .json({ success: false, errorCode: "LOCAL_RATE_LIMIT", error: message, retryAfterSeconds: wait });
     }
-    hits.push(now);
+    for (let i = 0; i < n; i++) hits.push(now);
     hitsByUser.set(user, hits);
     if (hitsByUser.size > 5000) hitsByUser.clear();
     next();
@@ -463,7 +468,16 @@ app.delete("/api/muse/key", route(async (req, res) => {
 // Muse itself: an MCP server (Streamable HTTP), "Authorization: Bearer <key>".
 // Loaded on first use, so the MCP library never slows the extension's cold start.
 let museHandler = null;
-const museLimiter = rateLimit(60, 60_000);
+// Only tool calls count. A stateless MCP client sends setup messages (initialize,
+// tools/list, notifications) around every call, which used to use up the limit after
+// about nine "show + schedule" pairs. Everything else gets a loose cap against floods.
+const museToolCalls = (body) =>
+  (Array.isArray(body) ? body : [body]).filter(m => m?.method === "tools/call").length;
+const museToolLimiter = rateLimit(60, 60_000, {
+  cost: (req) => museToolCalls(req.body),
+  message: "Too many ApplyFlow actions in one minute. Wait for retryAfterSeconds, then continue where you stopped."
+});
+const museFloodLimiter = rateLimit(600, 60_000, { message: "Too many requests. Please wait a minute." });
 app.all("/mcp", route(async (req, res, next) => {
   const key = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
   const tester = await testerForMuseKey(key);
@@ -475,10 +489,10 @@ app.all("/mcp", route(async (req, res, next) => {
   }
   museHandler ||= import("./lib/muse-tools.js").then(m => m.museNodeHandler());
   const handle = await museHandler.catch((error) => { museHandler = null; throw error; });
-  return runAsUser(tester, () => museLimiter(req, res, () => {
+  return runAsUser(tester, () => museFloodLimiter(req, res, () => museToolLimiter(req, res, () => {
     background(noteMuseUse());
     return Promise.resolve(handle(req, res, req.body)).catch(next);
-  }));
+  })));
 }));
 
 function escapeHtml(v) {

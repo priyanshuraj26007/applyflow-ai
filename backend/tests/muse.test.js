@@ -330,3 +330,45 @@ test("a scheduled email keeps its CC", async () => {
   assert.match(s.message, /CC boss@acme\.com/);
   assert.deepEqual((await as(() => getApplication(r.application_id))).email.cc, ["boss@acme.com"]);
 });
+
+// ------------------------------------------
+// Rate limit: only tool calls count, not the MCP setup messages around them
+// ------------------------------------------
+async function museClientFor(user) {
+  await setUp(user);
+  return as(() => access.createMuseKey(), user);
+}
+async function connect(k) {
+  const client = new Client({ name: "test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${k}` } } }));
+  return client;
+}
+
+test("rate limit: reconnecting for every pair of calls (like Muse) doesn't hit the limit", async () => {
+  const k = await museClientFor("q".repeat(43));
+  // Muse's batch: about 9-10 emails, each "fetch the code" + "schedule". Do 25 pairs, each on a fresh connection.
+  for (let i = 0; i < 25; i++) {
+    const client = await connect(k);
+    for (let j = 0; j < 2; j++) {
+      const answer = JSON.parse((await client.callTool({ name: "list_resumes", arguments: {} })).content[0].text);
+      assert.equal(answer.status, "done", `pair ${i + 1}, call ${j + 1}`);
+    }
+    await client.close();
+  }
+});
+
+test("rate limit: the 61st tool call in a minute gets 429 with Retry-After", async () => {
+  const k = await museClientFor("w".repeat(43));
+  const call = (id) => realFetch(`${base}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${k}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "list_resumes", arguments: {} } })
+  });
+  for (let i = 1; i <= 60; i++) assert.notEqual((await call(i)).status, 429, `call ${i}`);
+  const limited = await call(61);
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+  const body = await limited.json();
+  assert.equal(body.errorCode, "LOCAL_RATE_LIMIT");
+  assert.match(body.error, /retryAfterSeconds/);
+});
