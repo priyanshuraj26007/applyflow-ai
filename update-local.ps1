@@ -36,9 +36,24 @@ try {
   } else {
     New-Item -ItemType Directory -Force $Installed | Out-Null
   }
-  # Mirror into the same folder (same path = same extension ID = tester ID kept)
-  robocopy $src $Installed /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "Copying the extension failed (robocopy code $LASTEXITCODE)." }
+  # Mirror into the same folder (same path = same extension ID = tester ID kept).
+  # Copy every file every time: the zip gives all files one fixed date, so tools that skip
+  # "same size and date" files (robocopy) would miss real changes.
+  $srcRoot = (Resolve-Path $src).Path.TrimEnd('\')
+  $wanted = @{}
+  foreach ($file in Get-ChildItem -Path $srcRoot -Recurse -File) {
+    $rel = $file.FullName.Substring($srcRoot.Length + 1)
+    $wanted[$rel.ToLowerInvariant()] = $true
+    $dest = Join-Path $Installed $rel
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+  }
+  # Files that are no longer part of ApplyFlow are removed, like a mirror.
+  $instRoot = (Resolve-Path $Installed).Path.TrimEnd('\')
+  foreach ($file in Get-ChildItem -Path $instRoot -Recurse -File) {
+    $rel = $file.FullName.Substring($instRoot.Length + 1)
+    if (-not $wanted.ContainsKey($rel.ToLowerInvariant())) { Remove-Item -LiteralPath $file.FullName -Force }
+  }
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
@@ -50,5 +65,5 @@ if ($old -and $old -eq $info.version) {
   Write-Host "Repo updated. Extension updated: $old -> $($info.version)."
 }
 Write-Host "Now open brave://extensions and click reload on ApplyFlow."
-# robocopy returns 1 for "files copied": finish with success so it is not mistaken for a failure.
+# Finish with success: the last native command's exit code must not leak out as a failure.
 exit 0
