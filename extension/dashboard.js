@@ -692,8 +692,8 @@ function renderPhone(p) {
   const box = $("#phoneBox");
   if (!p.connected) {
     box.innerHTML = `
-      <p style="margin-top:0">See what's scheduled and what was sent on your phone, and cancel a scheduled email, without opening your laptop.</p>
-      <p class="muted small">You get a private link. Anyone with it can see your applications and cancel scheduled emails, but can't send or change anything.</p>
+      <p style="margin-top:0">See what's scheduled and what was sent on your phone, move or cancel a scheduled email, and update statuses, without opening your laptop.</p>
+      <p class="muted small">You get a private link. Anyone with it can see your applications and emails. Sending from the phone stays off until you turn it on here.</p>
       <button class="btn primary" id="phoneMake">Make a phone link</button>`;
     $("#phoneMake").onclick = newPhoneLink;
     return;
@@ -701,13 +701,29 @@ function renderPhone(p) {
   box.innerHTML = `
     <p style="margin-top:0" class="row"><span class="badge ok"><span class="dot"></span>Link active</span>
       <span class="muted small">${p.lastUsedAt ? `Last opened ${esc(formatDate(p.lastUsedAt, true))}` : "Not opened yet"}</span></p>
+    ${p.canSend
+      ? `<p><b>Sending from your phone is on.</b> You can write, send and schedule drafts there, after checking each one.</p>`
+      : `<p class="muted small">Sending from your phone is off: the link can look, update statuses and move or cancel scheduled emails, but can't send a new one.</p>`}
     <p class="muted small">Lost the link, or think someone else has it? Make a new one: the old link stops working at once.</p>
     <div class="row">
+      <button class="btn small ${p.canSend ? "" : "primary"}" id="phoneSending">${p.canSend ? "Turn off sending from phone" : "Allow sending from phone"}</button>
       <button class="btn small" id="phoneNew">New link</button>
       <button class="btn small danger" id="phoneOff">Turn off</button>
     </div>`;
+  $("#phoneSending").onclick = async () => {
+    if (!p.canSend && !(await confirmDialog({
+      title: "Allow sending from your phone?",
+      html: "Your phone link will be able to write, send and schedule application emails from your Gmail. Each one is shown to you before it goes out. Anyone who has the link could do the same, so keep it private.",
+      confirmText: "Allow sending"
+    }))) return;
+    try {
+      renderPhone((await api("/api/phone", { method: "PATCH", body: { canSend: !p.canSend } })).phone);
+    } catch (error) {
+      handleError(error);
+    }
+  };
   $("#phoneNew").onclick = async () => {
-    if (await confirmDialog({ title: "Make a new phone link?", html: "The old link stops working at once, so open the new one on your phone.", confirmText: "Make a new link" })) newPhoneLink();
+    if (await confirmDialog({ title: "Make a new phone link?", html: "The old link stops working at once, so open the new one on your phone. Sending from the phone is switched off again for the new link.", confirmText: "Make a new link" })) newPhoneLink();
   };
   $("#phoneOff").onclick = async () => {
     if (!(await confirmDialog({ title: "Turn off the phone link?", html: "The link stops working. Your applications and scheduled emails are kept.", confirmText: "Turn off", danger: true }))) return;

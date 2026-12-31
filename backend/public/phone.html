@@ -14,11 +14,15 @@
   <link rel="icon" type="image/png" href="/img/favicon.png">
   <link rel="apple-touch-icon" href="/img/icon128.png">
   <link rel="preload" href="/fonts/Inter-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/phone.css">
+  <link rel="stylesheet" href="/phone.css?v=3.2.0">
 </head>
 <body>
   <header class="top">
-    <div class="brand"><img src="/img/icon128.png" alt="" width="28" height="28"> ApplyFlow</div>
+    <button class="back" id="back" type="button" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Applications
+    </button>
+    <div class="brand" id="brand"><img src="/img/icon128.png" alt="" width="28" height="28"> ApplyFlow</div>
     <button class="refresh" id="refresh" type="button" aria-label="Refresh">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
@@ -27,19 +31,20 @@
   <main id="app" aria-live="polite">
     <p class="state">Loading your applications…</p>
   </main>
+  <main id="detail" hidden></main>
 
-  <dialog id="confirm" class="sheet">
+  <dialog id="sheet" class="sheet">
     <form method="dialog">
-      <h2 id="confirmTitle">Cancel this email?</h2>
-      <p id="confirmText"></p>
+      <h2 id="sheetTitle"></h2>
+      <p id="sheetText"></p>
       <div class="sheet-actions">
-        <button value="yes" class="btn danger" id="confirmYes">Cancel sending</button>
-        <button value="no" class="btn">Keep it scheduled</button>
+        <button value="yes" class="btn" id="sheetYes"></button>
+        <button value="no" class="btn" id="sheetNo">Not now</button>
       </div>
     </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" hidden></div>
-  <script src="/phone.js"></script>
+  <script src="/phone.js?v=3.2.0"></script>
 </body>
 </html>

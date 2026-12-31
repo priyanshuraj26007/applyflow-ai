@@ -26,6 +26,8 @@ import { scheduleApplication, cancelSchedule, dropSchedule, checkSendAt } from "
 import { museStatus } from "./muse-access.js";
 import { aiKeys } from "./ai-router.js";
 import { cleanCc, fixGreeting } from "./recipients.js";
+import { ccOf, confirmationCode } from "./approval.js";
+export { confirmationCode };
 import * as gmail from "./gmail.js";
 
 const INSTRUCTIONS = `ApplyFlow finds the right resume, writes job application emails in the user's own style and sends them from the user's Gmail. You operate it for the user, who is usually on WhatsApp.
@@ -60,18 +62,8 @@ const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric",
 const URL_IN_TEXT = /https?:\/\/[^\s<>"')\]]+/gi;
 const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 
-/** CC addresses of an application's email. */
-const ccOf = (app) => cleanCc(app.email?.cc, app.email?.to);
 const toLine = (app) => `${app.email.to}${ccOf(app).length ? ` (CC ${ccOf(app).join(", ")})` : ""}`;
 
-/**
- * Identifies one exact version of an email (address, text, resume). It also changes once
- * the email is sent, so a repeated "send" can't send it twice.
- */
-export function confirmationCode(app) {
-  const parts = [app.id, app.email?.to, ccOf(app), app.email?.subject, app.email?.body, app.resumeId, app.sentMessageId || ""];
-  return crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
-}
 
 async function emailProblem(app) {
   const to = app.email?.to || "";

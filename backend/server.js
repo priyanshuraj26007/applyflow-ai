@@ -14,7 +14,7 @@
 //   settings.js      sender profile + writing preferences
 //   prepare.js       resume match + email draft (shared by the extension and Muse)
 //   muse-access.js   the tester's private key for Muse; muse-tools.js: what Muse can do
-//   phone-access.js  the private phone link: see applications, cancel a scheduled email
+//   phone-access.js  the private phone link; phone.js: what the phone page may do
 //   store.js         per-tester storage: Supabase when hosted, files on your PC
 import "dotenv/config";
 import express from "express";
@@ -43,7 +43,8 @@ import * as gmail from "./lib/gmail.js";
 import { getSettings, saveSettings, publicSettings } from "./lib/settings.js";
 import { prepareApplication } from "./lib/prepare.js";
 import { museStatus, createMuseKey, revokeMuseKey, setRealSending, testerForMuseKey, noteMuseUse } from "./lib/muse-access.js";
-import { phoneStatus, createPhoneKey, revokePhoneKey, testerForPhoneKey, notePhoneUse, phoneView } from "./lib/phone-access.js";
+import { phoneStatus, createPhoneKey, revokePhoneKey, setPhoneSending, testerForPhoneKey, notePhoneUse } from "./lib/phone-access.js";
+import * as phone from "./lib/phone.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -468,15 +469,18 @@ app.delete("/api/muse/key", route(async (req, res) => {
 }));
 
 // ------------------------------------------
-// PHONE (public/phone.html: see what's scheduled, cancel it)
+// PHONE (public/phone.html: lib/phone.js says what it may do)
 // ------------------------------------------
-// Settings page: make / cancel the phone link.
+// Settings page: make / cancel the phone link, and switch sending from the phone on or off.
 app.get("/api/phone", route(async (req, res) => {
   res.json({ success: true, phone: await phoneStatus() });
 }));
 app.post("/api/phone/key", route(async (req, res) => {
   const key = await createPhoneKey(); // shown once, inside the link, never stored
   res.set("Cache-Control", "no-store").json({ success: true, key, phone: await phoneStatus() });
+}));
+app.patch("/api/phone", route(async (req, res) => {
+  res.json({ success: true, phone: await setPhoneSending(req.body?.canSend) });
 }));
 app.delete("/api/phone/key", route(async (req, res) => {
   await revokePhoneKey();
@@ -500,21 +504,55 @@ const phoneAuth = route(async (req, res, next) => {
     next();
   }));
 });
+// Every action answers with the application as it is now, so the page never shows old data.
+const phoneAction = (fn) => route(async (req, res) => {
+  const extra = (await fn(req)) || {};
+  res.json({ success: true, ...extra, ...(await phone.phoneDetail(req.params.id)) });
+});
 
 app.get("/phone-api/applications", phoneAuth, route(async (req, res) => {
-  res.json({ success: true, applications: (await listApplications()).map(phoneView) });
+  res.json({ success: true, ...(await phone.phoneList()) });
 }));
-
+app.get("/phone-api/applications/:id", phoneAuth, route(async (req, res) => {
+  res.json({ success: true, ...(await phone.phoneDetail(req.params.id)) });
+}));
+app.patch("/phone-api/applications/:id/status", phoneAuth, phoneAction(async (req) => {
+  await phone.phoneSetStatus(req.params.id, req.body?.status);
+}));
+app.post("/phone-api/applications/:id/reschedule", phoneAuth, phoneAction(async (req) => {
+  const { warning } = await phone.phoneReschedule(req.params.id, req.body?.sendAt, req.body?.sendAgain === true);
+  return { warning };
+}));
 app.delete("/phone-api/applications/:id/schedule", phoneAuth, route(async (req, res) => {
   const before = await getApplication(req.params.id);
   if (!before) return res.status(404).json({ success: false, errorCode: "NOT_FOUND", error: "This application no longer exists." });
-  if (before.schedule?.status !== "scheduled") {
-    return res.json({ success: true, result: "not_scheduled", application: phoneView(before) });
+  let result = "not_scheduled";
+  if (before.schedule) {
+    const after = await cancelSchedule(before.id, { reason: "schedule cancelled from phone" });
+    // The cron may have sent it a moment ago: say so instead of "cancelled".
+    result = after?.sentMessageId && after.sentMessageId !== before.sentMessageId ? "already_sent" : "cancelled";
   }
-  const after = await cancelSchedule(before.id, { reason: "schedule cancelled from phone" });
-  // The cron may have sent it a moment ago: say so instead of "cancelled".
-  const sent = after?.sentMessageId && after.sentMessageId !== before.sentMessageId;
-  res.json({ success: true, result: sent ? "already_sent" : "cancelled", application: phoneView(after || before) });
+  res.json({ success: true, result, ...(await phone.phoneDetail(before.id)) });
+}));
+app.post("/phone-api/gmail/link", phoneAuth, route(async (req, res) => {
+  res.json({ success: true, link: await phone.phoneGmailLink() });
+}));
+// Needs "Allow sending from phone" (checked in lib/phone.js).
+app.post("/phone-api/applications/:id/draft", phoneAuth, aiLimiter, phoneAction(async (req) => {
+  await phone.phoneWriteDraft(req.params.id, typeof req.body?.resumeId === "string" ? req.body.resumeId : null);
+}));
+app.post("/phone-api/applications/:id/revise", phoneAuth, aiLimiter, phoneAction(async (req) => {
+  await phone.phoneRevise(req.params.id, req.body?.wish);
+}));
+app.post("/phone-api/applications/:id/recipient", phoneAuth, phoneAction(async (req) => {
+  await phone.phoneSetRecipient(req.params.id, req.body?.email);
+}));
+app.post("/phone-api/applications/:id/send", phoneAuth, phoneAction(async (req) => {
+  await phone.phoneSend(req.params.id, req.body?.code, req.body?.sendAgain === true);
+}));
+app.post("/phone-api/applications/:id/schedule", phoneAuth, phoneAction(async (req) => {
+  const { warning } = await phone.phoneScheduleDraft(req.params.id, req.body?.code, req.body?.sendAt, req.body?.sendAgain === true);
+  return { warning };
 }));
 
 // Muse itself: an MCP server (Streamable HTTP), "Authorization: Bearer <key>".

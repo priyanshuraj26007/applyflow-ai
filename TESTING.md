@@ -53,9 +53,13 @@ No card, no billing: Groq's free plan just has a speed limit (about two emails a
 1. Dashboard → **Settings** → **Your phone** → **Make a phone link**, and copy the link.
 2. Send it to yourself (for example in WhatsApp's chat with yourself) and open it on your phone.
 3. Use **Add to Home Screen** so it opens like an app.
-4. It shows what's scheduled, what didn't send and what was sent. **Cancel sending** stops a scheduled email; the draft is kept.
+4. It shows your numbers for the week, what's scheduled, what didn't send and what was sent, with search and filters.
+   Tap one to read the email, change its status (Interview, Rejected…), move or cancel a scheduled email,
+   or fix a failed one (**Reconnect Gmail**, then **Try again**).
+5. Optional: in Settings → Your phone, **Allow sending from phone** lets you write, rewrite, send and schedule
+   drafts from the phone too. Each one is shown to you before it goes out. It's off until you turn it on.
 
-The link works like a password: anyone with it can see your applications and cancel scheduled emails (but can't send anything). If you lose it, make a new one: the old link stops working.
+The link works like a password: anyone with it can see your applications and emails, and change statuses and scheduled emails. If you lose it, make a new one: the old link stops working, and sending from the phone switches off again.
 
 ## Optional: use ApplyFlow from WhatsApp with Muse
 1. Dashboard → **Settings** → **Muse on WhatsApp** → **Connect Muse**, and copy the key.
