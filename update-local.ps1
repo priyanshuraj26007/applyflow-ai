@@ -50,3 +50,5 @@ if ($old -and $old -eq $info.version) {
   Write-Host "Repo updated. Extension updated: $old -> $($info.version)."
 }
 Write-Host "Now open brave://extensions and click reload on ApplyFlow."
+# robocopy returns 1 for "files copied": finish with success so it is not mistaken for a failure.
+exit 0
