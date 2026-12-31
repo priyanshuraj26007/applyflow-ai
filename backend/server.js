@@ -14,6 +14,7 @@
 //   settings.js      sender profile + writing preferences
 //   prepare.js       resume match + email draft (shared by the extension and Muse)
 //   muse-access.js   the tester's private key for Muse; muse-tools.js: what Muse can do
+//   phone-access.js  the private phone link: see applications, cancel a scheduled email
 //   store.js         per-tester storage: Supabase when hosted, files on your PC
 import "dotenv/config";
 import express from "express";
@@ -42,6 +43,7 @@ import * as gmail from "./lib/gmail.js";
 import { getSettings, saveSettings, publicSettings } from "./lib/settings.js";
 import { prepareApplication } from "./lib/prepare.js";
 import { museStatus, createMuseKey, revokeMuseKey, setRealSending, testerForMuseKey, noteMuseUse } from "./lib/muse-access.js";
+import { phoneStatus, createPhoneKey, revokePhoneKey, testerForPhoneKey, notePhoneUse, phoneView } from "./lib/phone-access.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -463,6 +465,56 @@ app.patch("/api/muse", route(async (req, res) => {
 app.delete("/api/muse/key", route(async (req, res) => {
   await revokeMuseKey();
   res.json({ success: true, muse: await museStatus() });
+}));
+
+// ------------------------------------------
+// PHONE (public/phone.html: see what's scheduled, cancel it)
+// ------------------------------------------
+// Settings page: make / cancel the phone link.
+app.get("/api/phone", route(async (req, res) => {
+  res.json({ success: true, phone: await phoneStatus() });
+}));
+app.post("/api/phone/key", route(async (req, res) => {
+  const key = await createPhoneKey(); // shown once, inside the link, never stored
+  res.set("Cache-Control", "no-store").json({ success: true, key, phone: await phoneStatus() });
+}));
+app.delete("/api/phone/key", route(async (req, res) => {
+  await revokePhoneKey();
+  res.json({ success: true, phone: await phoneStatus() });
+}));
+
+// The phone page itself: "Authorization: Bearer afphone_…". Not under /api (no tester ID).
+const phoneLimiter = rateLimit(60, 60_000, { message: "Too many requests. Please wait a minute." });
+const phoneAuth = route(async (req, res, next) => {
+  const key = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
+  const tester = await testerForPhoneKey(key);
+  if (!tester) {
+    return res.status(401).json({
+      success: false, errorCode: "BAD_PHONE_LINK",
+      error: "This phone link no longer works. Make a new one in ApplyFlow → Settings → Your phone."
+    });
+  }
+  res.set("Cache-Control", "no-store");
+  return runAsUser(tester, () => phoneLimiter(req, res, () => {
+    background(notePhoneUse());
+    next();
+  }));
+});
+
+app.get("/phone-api/applications", phoneAuth, route(async (req, res) => {
+  res.json({ success: true, applications: (await listApplications()).map(phoneView) });
+}));
+
+app.delete("/phone-api/applications/:id/schedule", phoneAuth, route(async (req, res) => {
+  const before = await getApplication(req.params.id);
+  if (!before) return res.status(404).json({ success: false, errorCode: "NOT_FOUND", error: "This application no longer exists." });
+  if (before.schedule?.status !== "scheduled") {
+    return res.json({ success: true, result: "not_scheduled", application: phoneView(before) });
+  }
+  const after = await cancelSchedule(before.id, { reason: "schedule cancelled from phone" });
+  // The cron may have sent it a moment ago: say so instead of "cancelled".
+  const sent = after?.sentMessageId && after.sentMessageId !== before.sentMessageId;
+  res.json({ success: true, result: sent ? "already_sent" : "cancelled", application: phoneView(after || before) });
 }));
 
 // Muse itself: an MCP server (Streamable HTTP), "Authorization: Bearer <key>".

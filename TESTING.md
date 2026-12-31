@@ -49,6 +49,14 @@ No card, no billing: Groq's free plan just has a speed limit (about two emails a
 3. Edit anything, then **Send → Confirm**, or use the **🕒** button to **send later**.
    Nothing is ever sent without your click. Everything is tracked in the Dashboard.
 
+## Optional: check your applications on your phone
+1. Dashboard → **Settings** → **Your phone** → **Make a phone link**, and copy the link.
+2. Send it to yourself (for example in WhatsApp's chat with yourself) and open it on your phone.
+3. Use **Add to Home Screen** so it opens like an app.
+4. It shows what's scheduled, what didn't send and what was sent. **Cancel sending** stops a scheduled email; the draft is kept.
+
+The link works like a password: anyone with it can see your applications and cancel scheduled emails (but can't send anything). If you lose it, make a new one: the old link stops working.
+
 ## Optional: use ApplyFlow from WhatsApp with Muse
 1. Dashboard → **Settings** → **Muse on WhatsApp** → **Connect Muse**, and copy the key.
 2. Press **Copy setup message** and send it to your Muse on WhatsApp.

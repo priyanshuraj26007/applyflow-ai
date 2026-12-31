@@ -494,6 +494,7 @@ async function loadSettings() {
     renderGmail(status.gmail);
     renderModels(status);
     loadMuse();
+    loadPhone();
   } catch (error) {
     handleError(error);
   }
@@ -672,6 +673,71 @@ async function newMuseKey() {
     if (copied) {
       await navigator.clipboard.writeText(key);
       toast("Key copied. Paste it into Muse's secure link.");
+    }
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+// ---------- Your phone: a private link to see what's scheduled and cancel it ----------
+async function loadPhone() {
+  try {
+    renderPhone((await api("/api/phone")).phone);
+  } catch (error) {
+    $("#phoneBox").innerHTML = `<p class="muted small" style="margin:0">${esc(error.message)}</p>`;
+  }
+}
+
+function renderPhone(p) {
+  const box = $("#phoneBox");
+  if (!p.connected) {
+    box.innerHTML = `
+      <p style="margin-top:0">See what's scheduled and what was sent on your phone, and cancel a scheduled email, without opening your laptop.</p>
+      <p class="muted small">You get a private link. Anyone with it can see your applications and cancel scheduled emails, but can't send or change anything.</p>
+      <button class="btn primary" id="phoneMake">Make a phone link</button>`;
+    $("#phoneMake").onclick = newPhoneLink;
+    return;
+  }
+  box.innerHTML = `
+    <p style="margin-top:0" class="row"><span class="badge ok"><span class="dot"></span>Link active</span>
+      <span class="muted small">${p.lastUsedAt ? `Last opened ${esc(formatDate(p.lastUsedAt, true))}` : "Not opened yet"}</span></p>
+    <p class="muted small">Lost the link, or think someone else has it? Make a new one: the old link stops working at once.</p>
+    <div class="row">
+      <button class="btn small" id="phoneNew">New link</button>
+      <button class="btn small danger" id="phoneOff">Turn off</button>
+    </div>`;
+  $("#phoneNew").onclick = async () => {
+    if (await confirmDialog({ title: "Make a new phone link?", html: "The old link stops working at once, so open the new one on your phone.", confirmText: "Make a new link" })) newPhoneLink();
+  };
+  $("#phoneOff").onclick = async () => {
+    if (!(await confirmDialog({ title: "Turn off the phone link?", html: "The link stops working. Your applications and scheduled emails are kept.", confirmText: "Turn off", danger: true }))) return;
+    try {
+      renderPhone((await api("/api/phone/key", { method: "DELETE" })).phone);
+    } catch (error) {
+      handleError(error);
+    }
+  };
+}
+
+/** The link is shown once, in this dialog only. */
+async function newPhoneLink() {
+  try {
+    const { key, phone } = await api("/api/phone/key", { method: "POST" });
+    renderPhone(phone);
+    const link = `${APPLYFLOW_API}/phone.html#k=${key}`;
+    const copied = await confirmDialog({
+      title: "Your phone link",
+      html: `<ol style="padding-left:18px;margin:0 0 12px">
+          <li>Copy the link and send it to yourself, for example in WhatsApp's chat with yourself.</li>
+          <li>Open it on your phone, then use <b>Add to Home Screen</b> so it opens like an app.</li>
+        </ol>
+        <code style="display:block;word-break:break-all;padding:10px;border-radius:8px;background:rgba(127,127,127,.12)">${esc(link)}</code>
+        <p class="muted small" style="margin-bottom:0">This link works like a password and is shown only once. Don't post it anywhere public.</p>`,
+      confirmText: "Copy link"
+    });
+    if (copied) {
+      await navigator.clipboard.writeText(link);
+      toast("Link copied. Send it to yourself and open it on your phone.");
     }
   } catch (error) {
     handleError(error);
