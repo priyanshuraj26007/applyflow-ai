@@ -15,6 +15,7 @@
 //   prepare.js       resume match + email draft (shared by the extension and Muse)
 //   muse-access.js   the tester's private key for Muse; muse-tools.js: what Muse can do
 //   phone-access.js  the private phone link; phone.js: what the phone page may do
+//   account.js       "Sign in with Google": the Google account finds the tester's data
 //   store.js         per-tester storage: Supabase when hosted, files on your PC
 import "dotenv/config";
 import express from "express";
@@ -42,6 +43,7 @@ import {
 import * as gmail from "./lib/gmail.js";
 import { getSettings, saveSettings, publicSettings } from "./lib/settings.js";
 import { prepareApplication } from "./lib/prepare.js";
+import { accountStatus, collectHandoff, ATTEMPT_RE } from "./lib/account.js";
 import { museStatus, createMuseKey, revokeMuseKey, setRealSending, testerForMuseKey, noteMuseUse } from "./lib/muse-access.js";
 import { phoneStatus, createPhoneKey, revokePhoneKey, setPhoneSending, testerForPhoneKey, notePhoneUse } from "./lib/phone-access.js";
 import * as phone from "./lib/phone.js";
@@ -430,6 +432,24 @@ app.get("/api/gmail/status", route(async (req, res) => {
 }));
 
 // The extension asks for a sign-in link (with its tester ID in the header), then opens it.
+// ------------------------------------------
+// ACCOUNT: "Sign in with Google" (lib/account.js)
+// ------------------------------------------
+app.get("/api/account", route(async (req, res) => {
+  res.json({ success: true, account: await accountStatus() });
+}));
+// Start: the install makes a random attempt ID and keeps it to itself.
+app.post("/api/account/signin", route(async (req, res) => {
+  const attempt = req.body?.attempt;
+  if (!ATTEMPT_RE.test(attempt || "")) return res.status(400).json({ success: false, errorCode: "BAD_ATTEMPT", error: "Please start the sign-in again." });
+  res.set("Cache-Control", "no-store").json({ success: true, url: await gmail.buildAuthUrl({ attempt }) });
+}));
+// Finish: the same install collects which account it signed in to (once).
+app.post("/api/account/signin/result", route(async (req, res) => {
+  const result = await collectHandoff(req.body?.attempt);
+  res.set("Cache-Control", "no-store").json({ success: true, done: Boolean(result), ...(result || {}) });
+}));
+
 app.post("/api/gmail/connect", route(async (req, res) => {
   res.json({ success: true, url: await gmail.buildAuthUrl() });
 }));
@@ -437,7 +457,7 @@ app.post("/api/gmail/connect", route(async (req, res) => {
 app.get("/auth/google/callback", async (req, res) => {
   try {
     const { email } = await gmail.handleCallback(req.query);
-    res.type("html").send(resultPage(true, `Gmail connected${email ? ` as ${email}` : ""}. You can close this tab and return to ApplyFlow AI.`));
+    res.type("html").send(resultPage(true, `Signed in${email ? ` as ${email}` : ""}, and Gmail is connected. You can close this tab and return to ApplyFlow.`));
   } catch (error) {
     console.error(`ApplyFlow AI: Gmail connect failed [${error.code}]: ${error.message}`);
     res.status(error.status || 500).type("html").send(resultPage(false, error.message));

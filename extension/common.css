@@ -257,3 +257,20 @@ dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; pad
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- "Sign in with Google" screen (common.js) ---------- */
+.signin-screen {
+  position: fixed; inset: 0; z-index: 1000;
+  display: grid; place-items: center; padding: 24px;
+  background: var(--bg);
+}
+.signin-card {
+  width: min(100%, 460px); text-align: center;
+  background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 36px 32px 28px;
+}
+.signin-card img { border-radius: 14px; }
+.signin-card h1 { font-size: 26px; letter-spacing: -0.02em; margin: 16px 0 10px; }
+.signin-card p { line-height: 1.5; margin: 0 0 12px; }
+.signin-card .btn { margin-top: 8px; min-width: 220px; }
+.signin-card #signInStatus { min-height: 1.5em; margin: 14px 0 0; color: var(--muted); }

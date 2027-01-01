@@ -12,11 +12,15 @@
 // Sign-in flow (hosted): the extension calls POST /api/gmail/connect with its tester ID
 // → we remember { state → tester, verifier } in the shared "_oauth" space → the
 // extension opens Google's page → Google redirects to /auth/google/callback?state=…
-// (no tester ID in any URL) → we look up the tester by `state` and save their tokens.
+// (no tester ID in any URL) → we look up the tester by `state`, work out whose ApplyFlow
+// account this Google account is (lib/account.js) and save the tokens in that space.
+// "Sign in with Google" is the same flow with an `attempt` ID, so a new install can
+// collect its account afterwards.
 import crypto from "node:crypto";
 import { readJson, updateJson, deleteJson } from "./store.js";
 import { currentUserId, runAsUser } from "./context.js";
 import { cleanCc } from "./recipients.js";
+import { identityFromIdToken, resolveAccount, recordHandoff } from "./account.js";
 
 const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/gmail.send"];
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -78,7 +82,7 @@ export async function getStatus() {
 }
 
 /** Step 1: remember who is signing in, then build Google's consent URL. */
-export async function buildAuthUrl() {
+export async function buildAuthUrl({ attempt = null } = {}) {
   if (!isConfigured()) {
     throw new GmailError("GMAIL_NOT_CONFIGURED",
       "Gmail sending is not set up on the ApplyFlow server yet (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).", 400);
@@ -89,7 +93,7 @@ export async function buildAuthUrl() {
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
 
   await updateJson(`state-${state}`, null, () => ({
-    value: { user: currentUserId(), verifier, createdAt: Date.now() }, result: null
+    value: { user: currentUserId(), verifier, attempt, createdAt: Date.now() }, result: null
   }), OAUTH_SPACE);
 
   const params = new URLSearchParams({
@@ -105,15 +109,6 @@ export async function buildAuthUrl() {
     code_challenge_method: "S256"
   });
   return `${AUTH_URL}?${params}`;
-}
-
-function emailFromIdToken(idToken) {
-  try {
-    const payload = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8"));
-    return typeof payload.email === "string" ? payload.email : null;
-  } catch {
-    return null;
-  }
 }
 
 async function tokenRequest(params, timeoutMs = 15000) {
@@ -143,11 +138,16 @@ export async function handleCallback({ code, state, error }) {
   if (!entry || !code || Date.now() - entry.createdAt > STATE_TTL_MS) {
     throw new GmailError("GMAIL_BAD_STATE", "This sign-in link is invalid or expired. Please try connecting again.");
   }
-  // Save the tokens into the space of the tester who started this sign-in.
-  return runAsUser(entry.user, () => finishSignIn(code, entry.verifier));
+  const data = await exchangeCode(code, entry.verifier);
+  // Whose account is this Google account? Refuses a second Google account for one space.
+  const { sub, email } = identityFromIdToken(data.id_token);
+  const user = await resolveAccount({ requester: entry.user, sub, email });
+  await runAsUser(user, () => saveTokens(data, email));
+  if (entry.attempt) await recordHandoff(entry.attempt, { requester: entry.user, user, email });
+  return { email, user };
 }
 
-async function finishSignIn(code, verifier) {
+async function exchangeCode(code, verifier) {
   const { clientId, clientSecret, redirectUri } = config();
   const data = await tokenRequest({
     code, client_id: clientId, client_secret: clientSecret,
@@ -158,7 +158,10 @@ async function finishSignIn(code, verifier) {
     throw new GmailError("GMAIL_SCOPE", "Gmail send permission was not granted. Please tick the Gmail checkbox on Google's consent screen.");
   }
 
-  const email = emailFromIdToken(data.id_token);
+  return data;
+}
+
+async function saveTokens(data, email) {
   await updateJson("gmail-tokens", null, (current) => ({
     value: {
       refresh_token: data.refresh_token || current?.refresh_token,
@@ -169,7 +172,6 @@ async function finishSignIn(code, verifier) {
     },
     result: null
   }));
-  return { email };
 }
 
 /** Change the saved sign-in, unless the tester reconnected or disconnected meanwhile. */

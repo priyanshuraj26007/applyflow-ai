@@ -679,6 +679,24 @@ async function newMuseKey() {
   }
 }
 
+// ---------- Account (Sign in with Google) ----------
+function renderAccount(account) {
+  const box = $("#accountBox");
+  if (!box) return;
+  box.innerHTML = `
+    <p style="margin-top:0" class="row"><span class="badge ok"><span class="dot"></span>Signed in</span><strong>${esc(account.email || "your Google account")}</strong></p>
+    <p class="muted small">Your applications, resumes and settings are saved to this Google account. Reinstalled ApplyFlow or using another browser? Sign in with the same Gmail and everything comes back.</p>
+    <button class="btn small" id="signOut">Sign out</button>`;
+  $("#signOut").onclick = async () => {
+    if (!(await confirmDialog({
+      title: "Sign out of ApplyFlow?",
+      html: "ApplyFlow stops working in this browser until you sign in again. Nothing is deleted: your data, scheduled emails, phone link and Muse stay in your account.",
+      confirmText: "Sign out"
+    }))) return;
+    await signOutOfApplyFlow();
+  };
+}
+
 // ---------- Your phone: a private link to see what's scheduled and cancel it ----------
 async function loadPhone() {
   try {
@@ -902,6 +920,7 @@ $all("[data-icon]").forEach((el) => {
   if (make) el.outerHTML = make(Number(el.dataset.size) || 16);
 });
 checkBackend();
+requireSignIn().then((account) => { if (account) renderAccount(account); });
 const startTab = location.hash.slice(1) || "applications";
 if (startTab === "applications" || startTab === "resumes") {
   $all(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== `tab-${startTab}`));

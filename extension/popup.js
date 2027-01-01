@@ -34,12 +34,19 @@ async function loadStatus() {
       s.scheduled ? `${s.scheduled} scheduled` : "", s.scheduleFailed ? `${s.scheduleFailed} failed` : ""]
       .filter(Boolean).join(" · ");
     if (s.scheduleFailed) $("#stApps").classList.add("danger-text");
+    const { account } = await api("/api/account", { timeout: 12000 });
+    $("#signInPrompt").classList.toggle("hidden", account.signedIn);
   } catch (error) {
     $("#liveBadge").className = "badge danger";
     $("#liveText").textContent = "Offline";
     $("#offline").classList.remove("hidden");
   }
 }
+
+$("#signInOpen").addEventListener("click", () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+  window.close();
+});
 
 $("#openDashboard").addEventListener("click", () => {
   chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });

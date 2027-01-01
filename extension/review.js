@@ -553,6 +553,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) relo
 // Start
 // ------------------------------------------
 (async function init() {
+  requireSignIn();
   if (!appId) {
     setLoading(null);
     banner("No application selected. Open this page from the LinkedIn popup or the dashboard.", "danger");

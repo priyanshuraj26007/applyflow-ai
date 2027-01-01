@@ -11,7 +11,11 @@ importScripts("config.js"); // APPLYFLOW_API + tester ID helpers
 const API = APPLYFLOW_API;
 
 // Make the tester ID as soon as the extension is installed.
-chrome.runtime.onInstalled.addListener(() => { applyflowTesterId().catch(() => {}); });
+// A fresh install opens the dashboard, which asks to sign in with Google.
+chrome.runtime.onInstalled.addListener((details) => {
+  applyflowTesterId().catch(() => {});
+  if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+});
 const ANALYZE_TIMEOUT_MS = 65000; // backend may try several AI models
 const CACHE_LIMIT = 200;
 
